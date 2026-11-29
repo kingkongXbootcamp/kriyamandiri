@@ -8,13 +8,20 @@ import { BuyerFieldErrors, BuyerShippingFormData, VerifiedCheckoutDraft } from '
 import { ShippingErrorStage, ShippingRate } from '@/types/shipping';
 import { calculateCartSummary, formatRupiah, loadSingleStoreSessionCart, saveSingleStoreSessionCart, syncCartWithCatalog } from '@/lib/cart-utils';
 import { clearSavedBuyerProfile, loadSavedBuyerProfile, saveBuyerProfileWithConsent, saveVerifiedCheckoutDraft, validateBuyerShippingForm } from '@/lib/checkout-validators';
-import { verifyCartOnServer } from '@/actions/cart';
 import { getShippingRates } from '@/actions/shipping';
+import { createOrder } from '@/actions/orders';
 import ShippingSelector from '@/components/ShippingSelector';
 
 interface CheckoutClientProps {
   store: PublicStore;
   products: PublicProduct[];
+}
+
+interface CompletedOrderState {
+  orderId: string;
+  orderCode: string;
+  whatsappUrl: string;
+  totalAmount: number;
 }
 
 export default function CheckoutClient({ store, products }: CheckoutClientProps) {
@@ -31,6 +38,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     city: '',
     province: '',
   });
+  const [orderNotes, setOrderNotes] = useState('');
 
   // Persetujuan penyimpanan lokal browser (opt-in eksplisit)
   const [rememberBuyerData, setRememberBuyerData] = useState(false);
@@ -45,11 +53,11 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
   const [ratesErrorStage, setRatesErrorStage] = useState<ShippingErrorStage | null>(null);
   const [lastCheckedRouteKey, setLastCheckedRouteKey] = useState<string>('');
 
-  // State validasi & proses submit
+  // State validasi, submit, & pesanan tersimpan
   const [fieldErrors, setFieldErrors] = useState<BuyerFieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [verifiedDraft, setVerifiedDraft] = useState<VerifiedCheckoutDraft | null>(null);
+  const [completedOrder, setCompletedOrder] = useState<CompletedOrderState | null>(null);
 
   // 1. Muat isi keranjang sesi & data pembeli tersimpan (jika pernah disetujui)
   useEffect(() => {
@@ -106,12 +114,10 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
         return;
       }
 
-      // Siapkan query alamat asal toko selengkap mungkin + fallback kode pos / alamat toko
       const originPrimary = (store.origin_area_id || [store.city, store.origin_postal_code].filter(Boolean).join(', ') || '').trim();
 
       const originFallbacks = [store.origin_postal_code || '', store.origin_address ? `${store.city}, ${store.origin_address}` : '', store.city || ''].filter(Boolean);
 
-      // Siapkan query alamat tujuan pembeli + fallback bertahap
       const destinationPrimary = [cleanDistrict, cleanCity, cleanProvince].filter(Boolean).join(', ');
 
       const destinationFallbacks = [`${cleanDistrict}, ${cleanCity}`, cleanDistrict].filter(Boolean);
@@ -143,7 +149,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
         setRatesErrorStage(result.rates.length === 0 ? result.errorStage || 'rates' : null);
         setRatesError(result.rates.length === 0 ? result.error || null : null);
 
-        // Pertahankan pilihan kurir sebelumnya jika masih tersedia, atau pilih yang termurah
         setSelectedRate((prevSelected) => {
           if (result.rates.length === 0) return null;
           if (prevSelected) {
@@ -164,7 +169,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     [store.origin_area_id, store.origin_postal_code, store.origin_address, store.city, totalWeightGrams],
   );
 
-  // Otomatis cek ongkir saat checkout dimuat (jika alamat sudah terisi) atau saat kecamatan/kota diubah
+  // Otomatis cek ongkir saat checkout dimuat atau saat kecamatan/kota diubah
   useEffect(() => {
     if (!hydrated || cartItems.length === 0) return;
 
@@ -230,11 +235,12 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     setFieldErrors({});
   };
 
-  const handleSubmitCheckout = async (e: React.FormEvent) => {
+  // Simpan pesanan ke database (orders, order_items, shipments) lalu buka WhatsApp
+  const handleSendToWhatsApp = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
 
-    // 1. Validasi seluruh kolom formulir pengiriman
+    // 1. Validasi formulir pengiriman di sisi client
     const validation = validateBuyerShippingForm(formData);
     if (!validation.isValid) {
       setFieldErrors(validation.errors);
@@ -248,57 +254,75 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     }
 
     if (!selectedRate) {
-      setSubmitError('Silakan pilih layanan kurir pengiriman terlebih dahulu sebelum melanjutkan.');
+      setSubmitError('Silakan pilih layanan kurir pengiriman terlebih dahulu sebelum mengirim pesanan.');
       return;
     }
 
     setSubmitting(true);
 
     try {
-      // 2. Verifikasi harga & stok terbaru langsung di sisi server
-      const serverVerification = await verifyCartOnServer(
-        store.slug,
-        cartSummary.items.map((item) => ({
+      // 2. Simpan pesanan ke database via Server Action createOrder
+      const result = await createOrder({
+        storeSlug: store.slug,
+        buyer: validation.sanitizedData,
+        items: cartSummary.items.map((item) => ({
           productId: item.productId,
           quantity: item.quantity,
         })),
-      );
+        selectedRate,
+        destinationAreaId: resolvedDestinationAreaId,
+        notes: orderNotes,
+      });
 
-      if (!serverVerification.valid) {
-        setSubmitError(serverVerification.errors.join(' ') || 'Sebagian produk di keranjang mengalami perubahan stok atau harga.');
+      if (!result.success || !result.orderCode || !result.whatsappUrl) {
+        setSubmitError(result.error || 'Gagal menyimpan pesanan. Silakan coba lagi.');
         setSubmitting(false);
         return;
       }
 
-      // 3. Simpan atau hapus data pembeli di localStorage sesuai pilihan persetujuan pengguna
+      // 3. Simpan atau hapus data pembeli di localStorage sesuai persetujuan
       saveBuyerProfileWithConsent(validation.sanitizedData, rememberBuyerData);
       setHasStoredProfile(rememberBuyerData);
 
-      // 4. Simpan draf pesanan terverifikasi lengkap dengan ongkir terpilih
-      const totalQuantity = serverVerification.items.reduce((sum, item) => sum + item.quantity, 0);
-      const verifiedTotalWithShipping = serverVerification.totalAmount + selectedRate.price;
-
+      // 4. Simpan draf riwayat terakhir & kosongkan keranjang sesi agar tidak terpesan ganda
       const draft: VerifiedCheckoutDraft = {
         storeId: store.id,
         storeName: store.name,
         storeSlug: store.slug,
         buyer: validation.sanitizedData,
-        items: serverVerification.items,
-        totalQuantity,
+        items: cartSummary.items.map((item) => ({
+          productId: item.productId,
+          name: item.name,
+          unitPrice: item.price,
+          quantity: item.quantity,
+          subtotal: item.subtotal,
+        })),
+        totalQuantity: cartSummary.totalItems,
         totalWeightGrams,
-        subtotalAmount: serverVerification.totalAmount,
+        subtotalAmount: result.subtotalAmount ?? cartSummary.subtotalAmount,
         selectedShippingRate: selectedRate,
-        shippingCost: selectedRate.price,
-        totalAmount: verifiedTotalWithShipping,
+        shippingCost: result.shippingCost ?? selectedRate.price,
+        totalAmount: result.totalAmount ?? finalTotalAmount,
         destinationAreaId: resolvedDestinationAreaId,
         shippingIncluded: true,
         verifiedAt: new Date().toISOString(),
       };
-
       saveVerifiedCheckoutDraft(draft);
-      setVerifiedDraft(draft);
+
+      saveSingleStoreSessionCart(store, []);
+      setCartItems([]);
+
+      setCompletedOrder({
+        orderId: result.orderId || '',
+        orderCode: result.orderCode,
+        whatsappUrl: result.whatsappUrl,
+        totalAmount: result.totalAmount ?? finalTotalAmount,
+      });
+
+      // 5. Buka link wa.me setelah pesanan tersimpan di database
+      window.open(result.whatsappUrl, '_blank', 'noopener,noreferrer');
     } catch {
-      setSubmitError('Terjadi gangguan koneksi saat memverifikasi pesanan. Silakan coba lagi.');
+      setSubmitError('Terjadi gangguan koneksi saat menyimpan pesanan. Silakan coba lagi.');
     } finally {
       setSubmitting(false);
     }
@@ -312,6 +336,63 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
           <div className='w-7 h-7 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto' />
           <p className='text-xs font-medium text-gray-500'>Memuat ringkasan pesanan...</p>
         </div>
+      </div>
+    );
+  }
+
+  // Tampilan setelah pesanan berhasil disimpan & siap dibuka di WhatsApp
+  if (completedOrder) {
+    return (
+      <div className='min-h-screen bg-gray-50 flex flex-col'>
+        <header className='sticky top-0 z-30 bg-white border-b border-gray-200'>
+          <div className='max-w-lg mx-auto px-4 h-14 flex items-center justify-between'>
+            <Link href={`/${store.slug}`} className='inline-flex items-center gap-1.5 text-xs font-bold text-gray-700 hover:text-emerald-700 transition'>
+              <svg className='w-4 h-4' fill='none' stroke='currentColor' viewBox='0 0 24 24'>
+                <path strokeLinecap='round' strokeLinejoin='round' strokeWidth={2.2} d='M15 19l-7-7 7-7' />
+              </svg>
+              <span>Kembali ke Katalog</span>
+            </Link>
+            <span className='text-xs font-extrabold text-emerald-700 truncate max-w-[160px]'>{store.name}</span>
+          </div>
+        </header>
+
+        <main className='flex-1 max-w-lg w-full mx-auto p-4 flex items-center justify-center'>
+          <div className='w-full bg-white rounded-2xl border border-gray-200 p-6 text-center shadow-sm space-y-4'>
+            <div className='w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto'>
+              <svg className='w-6 h-6' fill='none' stroke='currentColor' viewBox='0 0 24 24'>
+                <path strokeLinecap='round' strokeLinejoin='round' strokeWidth={2.5} d='M5 13l4 4L19 7' />
+              </svg>
+            </div>
+
+            <div className='space-y-1'>
+              <h1 className='text-base font-extrabold text-gray-900'>Pesanan Berhasil Dicatat!</h1>
+              <p className='text-xs text-gray-500'>
+                Kode Pesanan Anda: <span className='font-mono font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded'>{completedOrder.orderCode}</span>
+              </p>
+              <p className='text-xs font-bold text-gray-800 pt-1'>Total Pembayaran: {formatRupiah(completedOrder.totalAmount)}</p>
+            </div>
+
+            <p className='text-xs text-gray-600 leading-relaxed'>Jika WhatsApp tidak terbuka otomatis, tekan tombol di bawah ini untuk mengirim rincian pesanan ke penjual.</p>
+
+            <div className='space-y-2.5 pt-1'>
+              <a
+                href={completedOrder.whatsappUrl}
+                target='_blank'
+                rel='noopener noreferrer'
+                className='flex items-center justify-center gap-2 w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold rounded-2xl shadow-sm transition'
+              >
+                <span>Buka WhatsApp Sekarang</span>
+              </a>
+
+              <Link
+                href={`/${store.slug}`}
+                className='flex items-center justify-center w-full py-3 px-4 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 text-xs font-bold rounded-2xl transition'
+              >
+                Kembali ke Katalog
+              </Link>
+            </div>
+          </div>
+        </main>
       </div>
     );
   }
@@ -389,7 +470,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
             )}
           </div>
 
-          <form id='checkout-form' onSubmit={handleSubmitCheckout} noValidate className='space-y-3.5'>
+          <form id='checkout-form' onSubmit={handleSendToWhatsApp} noValidate className='space-y-3.5'>
             {/* 1. Nama Lengkap */}
             <div>
               <label htmlFor='buyer-fullname' className='block text-xs font-bold text-gray-700 mb-1'>
@@ -508,6 +589,22 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
                 }`}
               />
               {fieldErrors.province && <p className='text-[11px] font-medium text-rose-600 mt-1'>{fieldErrors.province}</p>}
+            </div>
+
+            {/* 7. Catatan Pesanan (Opsional) */}
+            <div>
+              <label htmlFor='order-notes' className='block text-xs font-bold text-gray-700 mb-1'>
+                Catatan untuk Penjual <span className='text-gray-400 font-normal'>(Opsional)</span>
+              </label>
+              <input
+                id='order-notes'
+                type='text'
+                maxLength={300}
+                value={orderNotes}
+                onChange={(e) => setOrderNotes(e.target.value)}
+                placeholder='Contoh: Pedas sedang, dikirim jam 12 siang'
+                className='w-full px-3.5 py-2.5 rounded-xl border border-gray-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-base sm:text-sm outline-none transition'
+              />
             </div>
 
             {/* Kotak Persetujuan Penyimpanan Data Pembeli di Browser */}
@@ -629,34 +726,18 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
             </div>
           )}
 
-          {verifiedDraft && (
-            <div role='status' className='p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs space-y-1.5'>
-              <p className='font-extrabold text-emerald-800'>✓ Data pengiriman, kurir, & total pesanan terverifikasi</p>
-              <p>
-                Penerima: <strong>{verifiedDraft.buyer.fullName}</strong> ({verifiedDraft.buyer.whatsappNumber})
-              </p>
-              {verifiedDraft.selectedShippingRate && (
-                <p>
-                  Kurir:{' '}
-                  <strong>
-                    {verifiedDraft.selectedShippingRate.courier_name} {verifiedDraft.selectedShippingRate.service_name}
-                  </strong>{' '}
-                  ({formatRupiah(verifiedDraft.shippingCost)})
-                </p>
-              )}
-              <p className='font-bold pt-1'>Total Akhir: {formatRupiah(verifiedDraft.totalAmount)}</p>
-            </div>
-          )}
-
-          {/* Tombol Aksi Utama & Kembali ke Katalog */}
+          {/* Tombol Kirim ke WhatsApp & Kembali ke Katalog */}
           <div className='pt-2 space-y-2.5'>
             <button
               type='submit'
               form='checkout-form'
               disabled={submitting || loadingRates}
-              className='w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-50 text-white text-sm font-extrabold rounded-2xl shadow-sm transition'
+              className='w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] disabled:opacity-50 text-white text-sm font-extrabold rounded-2xl shadow-sm transition flex items-center justify-center gap-2'
             >
-              {submitting ? 'Memverifikasi Pesanan...' : 'Simpan & Konfirmasi Pesanan'}
+              <svg className='w-4 h-4 shrink-0' fill='currentColor' viewBox='0 0 24 24'>
+                <path d='M20.52 3.48A11.86 11.86 0 0012.07 0C5.49 0 .16 5.33.16 11.9c0 2.1.55 4.15 1.59 5.95L0 24l6.33-1.66a11.87 11.87 0 005.74 1.46h.01c6.58 0 11.92-5.34 11.92-11.91 0-3.18-1.24-6.17-3.48-8.41zM12.08 21.8h-.01a9.87 9.87 0 01-5.03-1.38l-.36-.21-3.76.98 1-3.66-.24-.38a9.86 9.86 0 01-1.51-5.25c0-5.45 4.44-9.89 9.9-9.89 2.64 0 5.12 1.03 6.99 2.9a9.82 9.82 0 012.89 7c0 5.46-4.44 9.89-9.87 9.89zm5.43-7.41c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.16-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.39-1.48-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.21 3.07.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35z' />
+              </svg>
+              <span>{submitting ? 'Menyimpan Pesanan...' : 'Kirim ke WhatsApp'}</span>
             </button>
 
             <Link
