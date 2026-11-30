@@ -7,7 +7,8 @@ export interface BuyerShippingFormData {
   fullAddress: string;
   district: string; // Kecamatan
   city: string; // Kota atau Kabupaten
-  province: string; // Provinsi (opsional / jika diperlukan)
+  province: string; // Provinsi (opsional)
+  postalCode: string; // Kode Pos (wajib, 5 digit)
 }
 
 export interface BuyerFieldErrors {
@@ -17,6 +18,7 @@ export interface BuyerFieldErrors {
   district?: string;
   city?: string;
   province?: string;
+  postalCode?: string;
 }
 
 export interface SavedBuyerProfile extends BuyerShippingFormData {
@@ -36,6 +38,7 @@ export interface VerifiedCheckoutDraft {
   shippingCost: number;
   totalAmount: number;
   destinationAreaId?: string;
+  destinationPostalCode?: string;
   shippingIncluded: boolean;
   verifiedAt: string;
 }

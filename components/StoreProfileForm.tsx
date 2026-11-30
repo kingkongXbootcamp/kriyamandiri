@@ -12,6 +12,7 @@ interface StoreData {
   description?: string;
   whatsapp_number: string;
   city: string;
+  origin_postal_code?: string;
   logo_url?: string;
 }
 
@@ -23,6 +24,7 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
     description: initialData?.description || '',
     whatsapp_number: initialData?.whatsapp_number || '',
     city: initialData?.city || '',
+    origin_postal_code: initialData?.origin_postal_code || '',
     logo_url: initialData?.logo_url || '',
   });
 
@@ -31,12 +33,10 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
   const [successMessage, setSuccessMessage] = useState('');
   const [copied, setCopied] = useState(false);
 
-  // Bersihkan protokol http/https dan trailing slash dari env
   const baseDomain = process.env.NEXT_PUBLIC_APP_URL || 'kriyamandiri.id';
   const cleanDomain = baseDomain.replace(/^https?:\/\//, '').replace(/\/$/, '');
   const publicStoreUrl = `https://${cleanDomain}/${formData.slug || 'nama-toko'}`;
 
-  // Auto-generate slug saat pendaftaran toko baru
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const name = e.target.value;
     if (!initialData?.id) {
@@ -63,6 +63,9 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
     setSuccessMessage('');
 
     const cleanSlug = formData.slug.toLowerCase().trim();
+    const cleanPostalCode = String(formData.origin_postal_code || '')
+      .replace(/\D/g, '')
+      .trim();
 
     if (RESERVED_SLUGS.has(cleanSlug)) {
       setErrorMessage(`Slug "${cleanSlug}" dicadangkan oleh sistem. Silakan gunakan nama tautan lain.`);
@@ -80,6 +83,11 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
       return;
     }
 
+    if (!/^\d{5}$/.test(cleanPostalCode)) {
+      setErrorMessage('Kode pos toko wajib diisi dengan 5 digit angka (contoh: 13720).');
+      return;
+    }
+
     const logoCheck = validateStoreLogoUrl(formData.logo_url);
     if (!logoCheck.valid) {
       setErrorMessage('URL logo toko tidak valid. Gunakan tautan gambar berawalan https://.');
@@ -94,6 +102,7 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
           ...formData,
           slug: cleanSlug,
           whatsapp_number: wa.formatted,
+          origin_postal_code: cleanPostalCode,
         },
         initialData?.id,
       );
@@ -111,6 +120,7 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
           description: result.store.description,
           whatsapp_number: result.store.whatsapp_number,
           city: result.store.city,
+          origin_postal_code: result.store.origin_postal_code,
           logo_url: result.store.logo_url,
         });
       }
@@ -207,17 +217,43 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
           <p className='text-xs text-gray-400 mt-1'>Pesanan dari pembeli di katalog akan langsung dikirimkan ke nomor ini via WhatsApp.</p>
         </div>
 
-        {/* Kota / Lokasi Toko */}
-        <div>
-          <label className='block text-sm font-medium text-gray-700 mb-1'>Kota / Lokasi Toko *</label>
-          <input
-            type='text'
-            required
-            value={formData.city}
-            onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-            placeholder='Contoh: Kota Depok'
-            className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm'
-          />
+        {/* Kota / Lokasi Toko & Kode Pos Toko */}
+        <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
+          <div>
+            <label className='block text-sm font-medium text-gray-700 mb-1'>Kota / Lokasi Toko *</label>
+            <input
+              type='text'
+              required
+              value={formData.city}
+              onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+              placeholder='Contoh: Cibubur, Jakarta Timur'
+              className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm'
+            />
+          </div>
+
+          <div>
+            <label htmlFor='store-origin-postal-code' className='block text-sm font-medium text-gray-700 mb-1'>
+              Kode Pos Toko *
+            </label>
+            <input
+              id='store-origin-postal-code'
+              type='text'
+              inputMode='numeric'
+              pattern='[0-9]*'
+              required
+              maxLength={5}
+              value={formData.origin_postal_code || ''}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  origin_postal_code: e.target.value.replace(/\D/g, '').slice(0, 5),
+                })
+              }
+              placeholder='Contoh: 13720'
+              className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm font-mono'
+            />
+            <p className='text-xs text-gray-400 mt-1'>5 digit kode pos titik penjemputan kurir.</p>
+          </div>
         </div>
 
         {/* Deskripsi Toko */}

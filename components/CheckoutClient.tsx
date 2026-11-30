@@ -29,7 +29,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [stockNotice, setStockNotice] = useState<string | null>(null);
 
-  // State formulir data pengiriman
+  // State formulir data pengiriman & kode pos pembeli
   const [formData, setFormData] = useState<BuyerShippingFormData>({
     fullName: '',
     whatsappNumber: '',
@@ -37,7 +37,9 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     district: '',
     city: '',
     province: '',
+    postalCode: '',
   });
+  const [buyerPostalCode, setBuyerPostalCode] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
 
   // Persetujuan penyimpanan lokal browser (opt-in eksplisit)
@@ -80,7 +82,9 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
         district: savedProfile.district,
         city: savedProfile.city,
         province: savedProfile.province,
+        postalCode: savedProfile.postalCode || '',
       });
+      setBuyerPostalCode(savedProfile.postalCode || '');
       setRememberBuyerData(true);
       setHasStoredProfile(true);
     }
@@ -105,20 +109,21 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
 
   // Fungsi ambil tarif ongkir real-time dari Server Action getShippingRates
   const fetchRatesForAddress = useCallback(
-    async (district: string, city: string, province: string) => {
+    async (district: string, city: string, province: string, postalCode: string) => {
       const cleanDistrict = district.trim();
       const cleanCity = city.trim();
       const cleanProvince = province.trim();
+      const cleanPostalCode = postalCode.replace(/\D/g, '').slice(0, 5);
 
-      if (cleanDistrict.length < 3 || cleanCity.length < 3) {
+      if (cleanDistrict.length < 3 || cleanCity.length < 3 || cleanPostalCode.length !== 5) {
         return;
       }
 
-      const originPrimary = (store.origin_area_id || [store.city, store.origin_postal_code].filter(Boolean).join(', ') || '').trim();
+      const originPrimary = (store.origin_area_id || store.origin_postal_code || store.city || '').trim();
 
       const originFallbacks = [store.origin_postal_code || '', store.origin_address ? `${store.city}, ${store.origin_address}` : '', store.city || ''].filter(Boolean);
 
-      const destinationPrimary = [cleanDistrict, cleanCity, cleanProvince].filter(Boolean).join(', ');
+      const destinationPrimary = [cleanDistrict, cleanCity, cleanProvince, cleanPostalCode].filter(Boolean).join(', ');
 
       const destinationFallbacks = [`${cleanDistrict}, ${cleanCity}`, cleanDistrict].filter(Boolean);
 
@@ -127,14 +132,23 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
       setRatesErrorStage(null);
 
       try {
-        const result = await getShippingRates(originPrimary, destinationPrimary, totalWeightGrams, undefined, {
-          originFallbackQueries: originFallbacks,
-          destinationFallbackQueries: destinationFallbacks,
-          destinationHints: {
-            city: cleanCity,
-            province: cleanProvince,
+        const result = await getShippingRates(
+          originPrimary,
+          destinationPrimary,
+          totalWeightGrams,
+          undefined,
+          {
+            originPostalCode: store.origin_postal_code || undefined,
+            originFallbackQueries: originFallbacks,
+            destinationFallbackQueries: destinationFallbacks,
+            destinationHints: {
+              district: cleanDistrict,
+              city: cleanCity,
+              province: cleanProvince,
+            },
           },
-        });
+          cleanPostalCode,
+        );
 
         if (!result.success) {
           setShippingRates([]);
@@ -169,15 +183,16 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     [store.origin_area_id, store.origin_postal_code, store.origin_address, store.city, totalWeightGrams],
   );
 
-  // Otomatis cek ongkir saat checkout dimuat atau saat kecamatan/kota diubah
+  // Otomatis cek ongkir saat checkout dimuat atau saat kecamatan/kota/kode pos diubah
   useEffect(() => {
     if (!hydrated || cartItems.length === 0) return;
 
     const cleanDistrict = formData.district.trim();
     const cleanCity = formData.city.trim();
     const cleanProvince = formData.province.trim();
+    const cleanPostalCode = buyerPostalCode.replace(/\D/g, '').slice(0, 5);
 
-    if (cleanDistrict.length < 3 || cleanCity.length < 3) {
+    if (cleanDistrict.length < 3 || cleanCity.length < 3 || cleanPostalCode.length !== 5) {
       setShippingRates([]);
       setSelectedRate(null);
       setRatesError(null);
@@ -186,21 +201,33 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
       return;
     }
 
-    const routeKey = `${cleanDistrict.toLowerCase()}|${cleanCity.toLowerCase()}|${cleanProvince.toLowerCase()}|${totalWeightGrams}`;
+    const routeKey = `${cleanDistrict.toLowerCase()}|${cleanCity.toLowerCase()}|${cleanProvince.toLowerCase()}|${cleanPostalCode}|${totalWeightGrams}`;
     if (routeKey === lastCheckedRouteKey) return;
 
     const debounceTimer = window.setTimeout(() => {
       setLastCheckedRouteKey(routeKey);
-      fetchRatesForAddress(cleanDistrict, cleanCity, cleanProvince);
-    }, 650);
+      fetchRatesForAddress(cleanDistrict, cleanCity, cleanProvince, cleanPostalCode);
+    }, 600);
 
     return () => window.clearTimeout(debounceTimer);
-  }, [hydrated, cartItems.length, formData.district, formData.city, formData.province, totalWeightGrams, lastCheckedRouteKey, fetchRatesForAddress]);
+  }, [hydrated, cartItems.length, formData.district, formData.city, formData.province, buyerPostalCode, totalWeightGrams, lastCheckedRouteKey, fetchRatesForAddress]);
 
   const handleFieldChange = (field: keyof BuyerShippingFormData, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
     if (fieldErrors[field]) {
       setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
+    }
+    if (submitError) {
+      setSubmitError(null);
+    }
+  };
+
+  const handlePostalCodeChange = (rawValue: string) => {
+    const digitsOnly = rawValue.replace(/\D/g, '').slice(0, 5);
+    setBuyerPostalCode(digitsOnly);
+    setFormData((prev) => ({ ...prev, postalCode: digitsOnly }));
+    if (fieldErrors.postalCode) {
+      setFieldErrors((prev) => ({ ...prev, postalCode: undefined }));
     }
     if (submitError) {
       setSubmitError(null);
@@ -226,7 +253,9 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
       district: '',
       city: '',
       province: '',
+      postalCode: '',
     });
+    setBuyerPostalCode('');
     setShippingRates([]);
     setSelectedRate(null);
     setRatesError(null);
@@ -240,8 +269,12 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     e.preventDefault();
     setSubmitError(null);
 
-    // 1. Validasi formulir pengiriman di sisi client
-    const validation = validateBuyerShippingForm(formData);
+    // 1. Validasi formulir pengiriman termasuk kode pos 5 digit
+    const validation = validateBuyerShippingForm({
+      ...formData,
+      postalCode: buyerPostalCode,
+    });
+
     if (!validation.isValid) {
       setFieldErrors(validation.errors);
       setSubmitError('Mohon lengkapi dan perbaiki data pengiriman yang ditandai merah.');
@@ -271,6 +304,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
         })),
         selectedRate,
         destinationAreaId: resolvedDestinationAreaId,
+        destinationPostalCode: buyerPostalCode,
         notes: orderNotes,
       });
 
@@ -304,6 +338,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
         shippingCost: result.shippingCost ?? selectedRate.price,
         totalAmount: result.totalAmount ?? finalTotalAmount,
         destinationAreaId: resolvedDestinationAreaId,
+        destinationPostalCode: buyerPostalCode,
         shippingIncluded: true,
         verifiedAt: new Date().toISOString(),
       };
@@ -328,7 +363,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     }
   };
 
-  // Tampilan saat hidrasi awal
   if (!hydrated) {
     return (
       <div className='min-h-screen bg-gray-50 flex items-center justify-center p-4'>
@@ -340,7 +374,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     );
   }
 
-  // Tampilan setelah pesanan berhasil disimpan & siap dibuka di WhatsApp
   if (completedOrder) {
     return (
       <div className='min-h-screen bg-gray-50 flex flex-col'>
@@ -397,7 +430,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     );
   }
 
-  // Tampilan jika keranjang kosong
   if (cartSummary.items.length === 0) {
     return (
       <div className='min-h-screen bg-gray-50 flex flex-col'>
@@ -430,6 +462,8 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     );
   }
 
+  const isAddressReadyForRates = formData.district.trim().length >= 3 && formData.city.trim().length >= 3 && buyerPostalCode.length === 5;
+
   return (
     <div className='min-h-screen bg-gray-50 flex flex-col'>
       {/* Header Navigasi Atas dengan Tombol Kembali ke Katalog */}
@@ -450,7 +484,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
       <main className='flex-1 w-full max-w-lg mx-auto px-4 pt-4 pb-12 space-y-4'>
         <div>
           <h1 className='text-lg font-extrabold text-gray-900'>Checkout & Data Pengiriman</h1>
-          <p className='text-xs text-gray-500 mt-0.5'>Lengkapi alamat tujuan untuk melihat tarif ongkos kirim secara otomatis.</p>
+          <p className='text-xs text-gray-500 mt-0.5'>Lengkapi alamat dan kode pos tujuan untuk menghitung ongkos kirim secara akurat.</p>
         </div>
 
         {stockNotice && (
@@ -571,27 +605,55 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
               {fieldErrors.city && <p className='text-[11px] font-medium text-rose-600 mt-1'>{fieldErrors.city}</p>}
             </div>
 
-            {/* 6. Provinsi (Opsional) */}
-            <div>
-              <label htmlFor='buyer-province' className='block text-xs font-bold text-gray-700 mb-1'>
-                Provinsi <span className='text-gray-400 font-normal'>(Opsional)</span>
-              </label>
-              <input
-                id='buyer-province'
-                type='text'
-                autoComplete='address-level1'
-                maxLength={100}
-                value={formData.province}
-                onChange={(e) => handleFieldChange('province', e.target.value)}
-                placeholder='Contoh: DKI Jakarta'
-                className={`w-full px-3.5 py-2.5 rounded-xl border text-base sm:text-sm outline-none transition ${
-                  fieldErrors.province ? 'border-rose-500 bg-rose-50/40 focus:ring-2 focus:ring-rose-500/20' : 'border-gray-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20'
-                }`}
-              />
-              {fieldErrors.province && <p className='text-[11px] font-medium text-rose-600 mt-1'>{fieldErrors.province}</p>}
+            {/* 6. Provinsi & 7. Kode Pos (5 Digit) */}
+            <div className='grid grid-cols-1 sm:grid-cols-2 gap-3.5'>
+              <div>
+                <label htmlFor='buyer-province' className='block text-xs font-bold text-gray-700 mb-1'>
+                  Provinsi <span className='text-gray-400 font-normal'>(Opsional)</span>
+                </label>
+                <input
+                  id='buyer-province'
+                  type='text'
+                  autoComplete='address-level1'
+                  maxLength={100}
+                  value={formData.province}
+                  onChange={(e) => handleFieldChange('province', e.target.value)}
+                  placeholder='Contoh: DKI Jakarta'
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-base sm:text-sm outline-none transition ${
+                    fieldErrors.province ? 'border-rose-500 bg-rose-50/40 focus:ring-2 focus:ring-rose-500/20' : 'border-gray-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20'
+                  }`}
+                />
+                {fieldErrors.province && <p className='text-[11px] font-medium text-rose-600 mt-1'>{fieldErrors.province}</p>}
+              </div>
+
+              <div>
+                <label htmlFor='buyer-postal-code' className='block text-xs font-bold text-gray-700 mb-1'>
+                  Kode Pos <span className='text-rose-600'>*</span>
+                </label>
+                <input
+                  id='buyer-postal-code'
+                  type='text'
+                  inputMode='numeric'
+                  pattern='[0-9]*'
+                  autoComplete='postal-code'
+                  required
+                  maxLength={5}
+                  value={buyerPostalCode}
+                  onChange={(e) => handlePostalCodeChange(e.target.value)}
+                  placeholder='Contoh: 12780'
+                  className={`w-full px-3.5 py-2.5 rounded-xl border font-mono text-base sm:text-sm outline-none transition ${
+                    fieldErrors.postalCode ? 'border-rose-500 bg-rose-50/40 focus:ring-2 focus:ring-rose-500/20' : 'border-gray-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20'
+                  }`}
+                />
+                {fieldErrors.postalCode ? (
+                  <p className='text-[11px] font-medium text-rose-600 mt-1'>{fieldErrors.postalCode}</p>
+                ) : (
+                  <p className='text-[11px] text-gray-400 mt-1'>5 digit angka kode pos alamat tujuan.</p>
+                )}
+              </div>
             </div>
 
-            {/* 7. Catatan Pesanan (Opsional) */}
+            {/* 8. Catatan Pesanan (Opsional) */}
             <div>
               <label htmlFor='order-notes' className='block text-xs font-bold text-gray-700 mb-1'>
                 Catatan untuk Penjual <span className='text-gray-400 font-normal'>(Opsional)</span>
@@ -630,15 +692,20 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
             <div>
               <h2 className='text-sm font-extrabold text-gray-900'>Pilih Kurir Pengiriman</h2>
               <p className='text-[11px] text-gray-500 mt-0.5'>
-                Dikirim dari <strong>{store.city}</strong> • Estimasi berat <strong>{totalWeightGrams} gr</strong>
+                Dikirim dari{' '}
+                <strong>
+                  {store.city}
+                  {store.origin_postal_code ? ` (${store.origin_postal_code})` : ''}
+                </strong>{' '}
+                • Estimasi berat <strong>{totalWeightGrams} gr</strong>
               </p>
             </div>
 
-            {formData.district.trim().length >= 3 && formData.city.trim().length >= 3 && (
+            {isAddressReadyForRates && (
               <button
                 type='button'
                 disabled={loadingRates}
-                onClick={() => fetchRatesForAddress(formData.district, formData.city, formData.province)}
+                onClick={() => fetchRatesForAddress(formData.district, formData.city, formData.province, buyerPostalCode)}
                 className='text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 px-2.5 py-1.5 rounded-xl transition shrink-0'
               >
                 {loadingRates ? 'Mengecek...' : 'Refresh Ongkir'}
@@ -646,9 +713,9 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
             )}
           </div>
 
-          {formData.district.trim().length < 3 || formData.city.trim().length < 3 ? (
+          {!isAddressReadyForRates ? (
             <div className='p-3.5 rounded-xl bg-gray-50 border border-dashed border-gray-300 text-xs text-gray-600 leading-relaxed'>
-              Isi <strong>Kecamatan</strong> dan <strong>Kota / Kabupaten</strong> di atas untuk melihat daftar kurir dan tarif ongkos kirim secara real-time.
+              Isi <strong>Kecamatan</strong>, <strong>Kota / Kabupaten</strong>, dan <strong>Kode Pos (5 digit)</strong> di atas untuk melihat daftar kurir dan tarif ongkos kirim secara real-time.
             </div>
           ) : (
             <ShippingSelector
@@ -661,7 +728,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
               isLoading={loadingRates}
               error={ratesError}
               errorStage={ratesErrorStage}
-              onRetry={() => fetchRatesForAddress(formData.district, formData.city, formData.province)}
+              onRetry={() => fetchRatesForAddress(formData.district, formData.city, formData.province, buyerPostalCode)}
             />
           )}
         </section>
@@ -673,7 +740,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
             <span className='text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full'>{cartSummary.totalItems} Barang</span>
           </div>
 
-          {/* Daftar Barang */}
           <ul className='divide-y divide-gray-100'>
             {cartSummary.items.map((item) => (
               <li key={item.productId} className='py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3'>
@@ -699,7 +765,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
             ))}
           </ul>
 
-          {/* Rincian Subtotal, Ongkir, & Total Akhir */}
           <div className='pt-3 border-t border-gray-200 space-y-2 text-xs'>
             <div className='flex items-center justify-between text-gray-600'>
               <span>Subtotal Barang ({cartSummary.totalItems} barang)</span>
@@ -726,7 +791,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
             </div>
           )}
 
-          {/* Tombol Kirim ke WhatsApp & Kembali ke Katalog */}
           <div className='pt-2 space-y-2.5'>
             <button
               type='submit'

@@ -1,11 +1,24 @@
-import { BiteshipArea, BiteshipAreaResponse, BiteshipCourierResponse, BiteshipPricingItem, Coordinates, FetchBiteshipRatesParams, ShippingRate } from '@/types/shipping';
+import {
+  BiteshipArea,
+  BiteshipAreaResponse,
+  BiteshipCourierResponse,
+  BiteshipOrderResponse,
+  BiteshipPricingItem,
+  BiteshipTrackingResponse,
+  Coordinates,
+  CreateBiteshipOrderPayload,
+  FetchBiteshipRatesParams,
+  ShippingRate,
+} from '@/types/shipping';
 
 const BITESHIP_BASE_URL = 'https://api.biteship.com/v1';
 
 export const REGULAR_COURIERS = 'jne,jnt,sicepat,anteraja,idexpress,ninja,pos';
 
-// Kode kurir instan resmi di API Biteship (GoSend = gojek, GrabExpress = grab)
-export const INSTANT_COURIERS = 'gojek,grab,lalamove,borzo';
+// Kode kurir instan (GoSend = gojek, GrabExpress = grab, Lalamove, Borzo, Maxim)
+export const INSTANT_COURIERS = 'gojek,grab,lalamove,borzo,maxim';
+
+const CORE_INSTANT_COURIERS = 'gojek,grab';
 
 export const DEFAULT_COURIERS = `${REGULAR_COURIERS},${INSTANT_COURIERS}`;
 
@@ -13,22 +26,34 @@ const INSTANT_COMPANY_SET = new Set(['gojek', 'grab', 'lalamove', 'borzo', 'maxi
 
 const INSTANT_SERVICE_SET = new Set(['instant', 'instant_car', 'instant_bike', 'same_day', 'sds', 'q9_same_day', 'motorcycle']);
 
-/**
- * Validasi format area_id resmi Biteship (contoh: IDNP6IDNC145IDND823IDZ13720).
- */
+export function isInstantCourierCompany(company: string): boolean {
+  return INSTANT_COMPANY_SET.has(
+    String(company || '')
+      .toLowerCase()
+      .trim(),
+  );
+}
+
 export function isValidBiteshipAreaId(value: string): boolean {
   const clean = String(value || '').trim();
   return /^ID[A-Z0-9]{6,}$/i.test(clean);
 }
 
-/**
- * Validasi titik koordinat geografis Indonesia yang sah.
- */
 export function isValidCoordinates(coords?: Coordinates | null): coords is Coordinates {
   if (!coords) return false;
   const lat = Number(coords.latitude);
   const lng = Number(coords.longitude);
   return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0 && lat >= -12 && lat <= 7 && lng >= 94 && lng <= 142;
+}
+
+function parseValidPostalCodeNumber(raw?: string | number | null): number | undefined {
+  const digits = String(raw ?? '')
+    .replace(/\D/g, '')
+    .trim();
+  if (/^\d{5}$/.test(digits)) {
+    return Number(digits);
+  }
+  return undefined;
 }
 
 function getBiteshipApiKey(): string {
@@ -79,17 +104,25 @@ function mapPricingToShippingRate(item: BiteshipPricingItem): ShippingRate {
   };
 }
 
-/**
- * Geocoding alamat teks menjadi titik koordinat (latitude & longitude) untuk kebutuhan kurir instan.
- */
+function sanitizeAddressForGeocoding(rawAddress: string): string {
+  return String(rawAddress || '')
+    .replace(/\.\s*\d{5}\b/g, '')
+    .replace(/\bKota\s+Adm\.?\s+/gi, '')
+    .replace(/\bKab\.?\s+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export async function geocodeAddressToCoordinates(addressQuery: string): Promise<Coordinates | null> {
-  const cleanQuery = String(addressQuery || '').trim();
+  const cleanQuery = sanitizeAddressForGeocoding(addressQuery);
   if (cleanQuery.length < 3) {
     return null;
   }
 
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=1&q=${encodeURIComponent(cleanQuery)}`;
+    const queryWithCountry = cleanQuery.toLowerCase().includes('indonesia') ? cleanQuery : `${cleanQuery}, Indonesia`;
+
+    const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=id&limit=1&q=${encodeURIComponent(queryWithCountry)}`;
 
     const response = await fetch(url, {
       method: 'GET',
@@ -134,12 +167,6 @@ export async function geocodeAddressToCoordinates(addressQuery: string): Promise
 async function queryBiteshipAreasEndpoint(cleanQuery: string, searchType: 'single' | 'double', apiKey: string): Promise<BiteshipArea[]> {
   const url = `${BITESHIP_BASE_URL}/maps/areas?countries=ID&input=${encodeURIComponent(cleanQuery)}&type=${searchType}`;
 
-  console.log('[BITESHIP_AREA_SEARCH] Request:', {
-    query: cleanQuery,
-    type: searchType,
-    url,
-  });
-
   const response = await fetch(url, {
     method: 'GET',
     headers: {
@@ -153,53 +180,18 @@ async function queryBiteshipAreasEndpoint(cleanQuery: string, searchType: 'singl
   let data: BiteshipAreaResponse | null = null;
   try {
     data = (await response.json()) as BiteshipAreaResponse;
-  } catch (parseErr) {
-    console.error('[BITESHIP_AREA_ERROR] Respons JSON tidak valid:', {
-      query: cleanQuery,
-      type: searchType,
-      httpStatus: response.status,
-      parseErr,
-    });
+  } catch {
     throw new Error(`Respons pencarian area Biteship tidak valid (HTTP ${response.status}).`);
   }
 
-  console.log('[BITESHIP_AREA_RESPONSE]', {
-    query: cleanQuery,
-    type: searchType,
-    httpStatus: response.status,
-    success: data?.success,
-    totalAreas: Array.isArray(data?.areas) ? data.areas.length : 0,
-    firstArea: data?.areas?.[0]
-      ? {
-          id: data.areas[0].id,
-          name: data.areas[0].name,
-          district: data.areas[0].administrative_division_level_3_name,
-          city: data.areas[0].administrative_division_level_2_name,
-          province: data.areas[0].administrative_division_level_1_name,
-          postal_code: data.areas[0].postal_code,
-        }
-      : null,
-    error: data?.error || data?.message || null,
-  });
-
   if (!response.ok || !data?.success) {
     const errorMessage = data?.error || data?.message || `Gagal mencari area pengiriman di Biteship (HTTP ${response.status}).`;
-    console.error('[BITESHIP_AREA_API_FAILED]', {
-      query: cleanQuery,
-      type: searchType,
-      httpStatus: response.status,
-      code: data?.code,
-      errorMessage,
-    });
     throw new Error(errorMessage);
   }
 
   return Array.isArray(data.areas) ? data.areas : [];
 }
 
-/**
- * Mencari daftar area Biteship (termasuk area_id) berdasarkan nama kelurahan, kecamatan, kota, atau kode pos.
- */
 export async function searchBiteshipArea(query: string): Promise<BiteshipArea[]> {
   const cleanQuery = String(query || '').trim();
   if (cleanQuery.length < 3) {
@@ -217,9 +209,6 @@ export async function searchBiteshipArea(query: string): Promise<BiteshipArea[]>
   return doubleResults;
 }
 
-/**
- * Mengonversi teks lokasi menjadi area_id valid Biteship.
- */
 export async function searchBiteshipAreaId(locationQuery: string): Promise<string | null> {
   const cleanQuery = String(locationQuery || '').trim();
   if (!cleanQuery) {
@@ -236,7 +225,17 @@ export async function searchBiteshipAreaId(locationQuery: string): Promise<strin
 }
 
 async function sendRatesRequest(payload: Record<string, unknown>, apiKey: string): Promise<ShippingRate[]> {
-  console.log('[BITESHIP_RATES_REQUEST]', payload);
+  console.log('[BITESHIP_RATES_REQUEST]', {
+    origin_area_id: payload.origin_area_id,
+    origin_postal_code: payload.origin_postal_code ?? null,
+    destination_area_id: payload.destination_area_id,
+    destination_postal_code: payload.destination_postal_code ?? null,
+    couriers: payload.couriers,
+    origin_latitude: payload.origin_latitude ?? null,
+    origin_longitude: payload.origin_longitude ?? null,
+    destination_latitude: payload.destination_latitude ?? null,
+    destination_longitude: payload.destination_longitude ?? null,
+  });
 
   const response = await fetch(`${BITESHIP_BASE_URL}/rates/couriers`, {
     method: 'POST',
@@ -252,20 +251,9 @@ async function sendRatesRequest(payload: Record<string, unknown>, apiKey: string
   let data: BiteshipCourierResponse | null = null;
   try {
     data = (await response.json()) as BiteshipCourierResponse;
-  } catch (parseErr) {
-    console.error('[BITESHIP_RATES_ERROR] Respons JSON tidak valid:', {
-      httpStatus: response.status,
-      parseErr,
-    });
+  } catch {
     throw new Error(`Respons tarif kurir Biteship tidak valid (HTTP ${response.status}).`);
   }
-
-  console.log('[BITESHIP_RATES_RESPONSE]', {
-    httpStatus: response.status,
-    success: data?.success,
-    totalPricing: Array.isArray(data?.pricing) ? data.pricing.length : 0,
-    error: data?.error || data?.message || null,
-  });
 
   if (!response.ok || !data?.success) {
     const errorMessage = data?.error || data?.message || `Gagal mengambil tarif ongkir Biteship (HTTP ${response.status}).`;
@@ -283,9 +271,8 @@ async function sendRatesRequest(payload: Record<string, unknown>, apiKey: string
 }
 
 /**
- * Mengambil daftar tarif ongkir reguler & instan dari Biteship.
- * Mengirimkan origin_latitude, origin_longitude, destination_latitude, dan destination_longitude
- * ketika tersedia untuk mengaktifkan tarif kurir instan (GoSend, GrabExpress, Lalamove, Borzo).
+ * Mengambil daftar tarif ongkir reguler & instan dari Biteship dengan menyertakan
+ * area_id, postal_code (origin & destination), dan koordinat latitude/longitude.
  */
 export async function getBiteshipRates(
   originAreaId: string,
@@ -294,23 +281,25 @@ export async function getBiteshipRates(
   courier?: string,
   originCoordinates?: Coordinates | null,
   destinationCoordinates?: Coordinates | null,
+  originPostalCode?: string | number | null,
+  destinationPostalCode?: string | number | null,
 ): Promise<ShippingRate[]> {
   const cleanOriginId = String(originAreaId || '').trim();
   const cleanDestinationId = String(destinationAreaId || '').trim();
 
   if (!isValidBiteshipAreaId(cleanOriginId)) {
-    throw new Error(`originAreaId tidak valid ("${cleanOriginId}"). Wajib menggunakan area_id Biteship, bukan nama lokasi.`);
+    throw new Error(`originAreaId tidak valid ("${cleanOriginId}"). Wajib menggunakan area_id Biteship.`);
   }
 
   if (!isValidBiteshipAreaId(cleanDestinationId)) {
-    throw new Error(`destinationAreaId tidak valid ("${cleanDestinationId}"). Wajib menggunakan area_id Biteship, bukan nama lokasi.`);
+    throw new Error(`destinationAreaId tidak valid ("${cleanDestinationId}"). Wajib menggunakan area_id Biteship.`);
   }
 
   const safeWeightGrams = Math.max(1, Math.round(Number(weightGrams) || 250));
   const hasBothCoordinates = isValidCoordinates(originCoordinates) && isValidCoordinates(destinationCoordinates);
 
-  // Gunakan kurir reguler + instan jika koordinat tersedia, atau reguler saja jika koordinat tidak ada
-  const selectedCouriers = courier && courier.trim().length > 0 ? courier.toLowerCase().trim() : hasBothCoordinates ? DEFAULT_COURIERS : REGULAR_COURIERS;
+  const parsedOriginPostal = parseValidPostalCodeNumber(originPostalCode);
+  const parsedDestinationPostal = parseValidPostalCodeNumber(destinationPostalCode);
 
   const apiKey = getBiteshipApiKey();
 
@@ -328,45 +317,249 @@ export async function getBiteshipRates(
     },
   ];
 
-  const payload: Record<string, unknown> = {
-    origin_area_id: cleanOriginId,
-    destination_area_id: cleanDestinationId,
-    couriers: selectedCouriers,
-    items: baseItems,
+  const postalCodeFields: Record<string, number> = {
+    ...(parsedOriginPostal ? { origin_postal_code: parsedOriginPostal } : {}),
+    ...(parsedDestinationPostal ? { destination_postal_code: parsedDestinationPostal } : {}),
   };
 
-  if (hasBothCoordinates && originCoordinates && destinationCoordinates) {
-    payload.origin_latitude = Number(originCoordinates.latitude);
-    payload.origin_longitude = Number(originCoordinates.longitude);
-    payload.destination_latitude = Number(destinationCoordinates.latitude);
-    payload.destination_longitude = Number(destinationCoordinates.longitude);
-  }
+  const coordinateFields: Record<string, number> =
+    hasBothCoordinates && originCoordinates && destinationCoordinates
+      ? {
+          origin_latitude: Number(originCoordinates.latitude),
+          origin_longitude: Number(originCoordinates.longitude),
+          destination_latitude: Number(destinationCoordinates.latitude),
+          destination_longitude: Number(destinationCoordinates.longitude),
+        }
+      : {};
 
-  try {
-    return await sendRatesRequest(payload, apiKey);
-  } catch (primaryErr) {
-    // Jika gabungan kurir instan + reguler ditolak (misal jarak di luar cakupan kurir instan),
-    // lakukan fallback otomatis ke kurir reguler agar pembeli luar kota tetap bisa checkout
-    if (hasBothCoordinates && !courier) {
-      console.warn('[BITESHIP_INSTANT_FALLBACK] Mencoba ulang khusus kurir reguler:', primaryErr);
-      return await sendRatesRequest(
+  if (courier && courier.trim().length > 0) {
+    const requestedList = courier
+      .toLowerCase()
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean);
+
+    const instantList = requestedList.filter((c) => isInstantCourierCompany(c));
+    const regularList = requestedList.filter((c) => !isInstantCourierCompany(c));
+
+    if (instantList.length === 0 || regularList.length === 0) {
+      return sendRatesRequest(
         {
           origin_area_id: cleanOriginId,
           destination_area_id: cleanDestinationId,
-          couriers: REGULAR_COURIERS,
+          couriers: requestedList.join(','),
+          ...postalCodeFields,
+          ...coordinateFields,
           items: baseItems,
         },
         apiKey,
       );
     }
 
-    throw primaryErr;
+    return fetchCombinedRegularAndInstantRates({
+      cleanOriginId,
+      cleanDestinationId,
+      regularCouriers: regularList.join(','),
+      instantCouriers: instantList.join(','),
+      hasBothCoordinates,
+      postalCodeFields,
+      coordinateFields,
+      baseItems,
+      apiKey,
+    });
   }
+
+  return fetchCombinedRegularAndInstantRates({
+    cleanOriginId,
+    cleanDestinationId,
+    regularCouriers: REGULAR_COURIERS,
+    instantCouriers: INSTANT_COURIERS,
+    hasBothCoordinates,
+    postalCodeFields,
+    coordinateFields,
+    baseItems,
+    apiKey,
+  });
 }
 
-/**
- * Wrapper kompatibel untuk pemanggilan berbasis objek parameter.
- */
+async function fetchCombinedRegularAndInstantRates(params: {
+  cleanOriginId: string;
+  cleanDestinationId: string;
+  regularCouriers: string;
+  instantCouriers: string;
+  hasBothCoordinates: boolean;
+  postalCodeFields: Record<string, number>;
+  coordinateFields: Record<string, number>;
+  baseItems: Array<Record<string, unknown>>;
+  apiKey: string;
+}): Promise<ShippingRate[]> {
+  const { cleanOriginId, cleanDestinationId, regularCouriers, instantCouriers, hasBothCoordinates, postalCodeFields, coordinateFields, baseItems, apiKey } = params;
+
+  const regularPromise = sendRatesRequest(
+    {
+      origin_area_id: cleanOriginId,
+      destination_area_id: cleanDestinationId,
+      couriers: regularCouriers,
+      ...postalCodeFields,
+      ...coordinateFields,
+      items: baseItems,
+    },
+    apiKey,
+  );
+
+  const instantPromise = hasBothCoordinates
+    ? sendRatesRequest(
+        {
+          origin_area_id: cleanOriginId,
+          destination_area_id: cleanDestinationId,
+          couriers: instantCouriers,
+          ...postalCodeFields,
+          ...coordinateFields,
+          items: baseItems,
+        },
+        apiKey,
+      ).catch(async (instantErr) => {
+        console.warn('[BITESHIP_INSTANT_RETRY_WARN] Mencoba ulang khusus gojek,grab:', instantErr instanceof Error ? instantErr.message : instantErr);
+        if (instantCouriers !== CORE_INSTANT_COURIERS) {
+          return sendRatesRequest(
+            {
+              origin_area_id: cleanOriginId,
+              destination_area_id: cleanDestinationId,
+              couriers: CORE_INSTANT_COURIERS,
+              ...postalCodeFields,
+              ...coordinateFields,
+              items: baseItems,
+            },
+            apiKey,
+          );
+        }
+        throw instantErr;
+      })
+    : Promise.resolve<ShippingRate[]>([]);
+
+  const [regularSettled, instantSettled] = await Promise.allSettled([regularPromise, instantPromise]);
+
+  const regularRates = regularSettled.status === 'fulfilled' ? regularSettled.value : [];
+  const instantRates = instantSettled.status === 'fulfilled' ? instantSettled.value : [];
+
+  if (regularSettled.status === 'rejected' && (instantSettled.status === 'rejected' || !hasBothCoordinates)) {
+    throw regularSettled.reason;
+  }
+
+  const merged = [...instantRates, ...regularRates];
+  const uniqueMap = new Map<string, ShippingRate>();
+  for (const rate of merged) {
+    const key = `${rate.courier}-${rate.service}`;
+    if (!uniqueMap.has(key)) {
+      uniqueMap.set(key, rate);
+    }
+  }
+
+  return Array.from(uniqueMap.values()).sort((a, b) => a.price - b.price);
+}
+
 export async function fetchBiteshipShippingRates(params: FetchBiteshipRatesParams): Promise<ShippingRate[]> {
-  return getBiteshipRates(params.originAreaId, params.destinationAreaId, params.weightGrams, params.courierCompany, params.originCoordinates, params.destinationCoordinates);
+  return getBiteshipRates(
+    params.originAreaId,
+    params.destinationAreaId,
+    params.weightGrams,
+    params.courierCompany,
+    params.originCoordinates,
+    params.destinationCoordinates,
+    params.originPostalCode,
+    params.destinationPostalCode,
+  );
+}
+
+export async function createBiteshipOrder(payload: CreateBiteshipOrderPayload): Promise<BiteshipOrderResponse> {
+  const apiKey = getBiteshipApiKey();
+
+  const response = await fetch(`${BITESHIP_BASE_URL}/orders`, {
+    method: 'POST',
+    headers: {
+      Authorization: apiKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(20000),
+  });
+
+  let data: BiteshipOrderResponse | null = null;
+  try {
+    data = (await response.json()) as BiteshipOrderResponse;
+  } catch {
+    throw new Error(`Respons pembuatan order Biteship tidak valid (HTTP ${response.status}).`);
+  }
+
+  if (!response.ok || !data?.success) {
+    const errorMessage = data?.error || data?.message || `Gagal memanggil kurir di Biteship (HTTP ${response.status}).`;
+    throw new Error(errorMessage);
+  }
+
+  return data;
+}
+
+export async function getBiteshipOrderById(biteshipOrderId: string): Promise<BiteshipOrderResponse> {
+  const cleanId = String(biteshipOrderId || '').trim();
+  if (!cleanId) {
+    throw new Error('biteshipOrderId tidak boleh kosong.');
+  }
+
+  const apiKey = getBiteshipApiKey();
+  const response = await fetch(`${BITESHIP_BASE_URL}/orders/${encodeURIComponent(cleanId)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: apiKey,
+      'Content-Type': 'application/json',
+    },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000),
+  });
+
+  let data: BiteshipOrderResponse | null = null;
+  try {
+    data = (await response.json()) as BiteshipOrderResponse;
+  } catch {
+    throw new Error(`Respons detail order Biteship tidak valid (HTTP ${response.status}).`);
+  }
+
+  if (!response.ok || !data?.success) {
+    const errorMessage = data?.error || data?.message || `Gagal memuat status order Biteship (HTTP ${response.status}).`;
+    throw new Error(errorMessage);
+  }
+
+  return data;
+}
+
+export async function getBiteshipTracking(trackingId: string): Promise<BiteshipTrackingResponse> {
+  const cleanTrackingId = String(trackingId || '').trim();
+  if (!cleanTrackingId) {
+    throw new Error('trackingId tidak boleh kosong.');
+  }
+
+  const apiKey = getBiteshipApiKey();
+  const response = await fetch(`${BITESHIP_BASE_URL}/trackings/${encodeURIComponent(cleanTrackingId)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: apiKey,
+      'Content-Type': 'application/json',
+    },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000),
+  });
+
+  let data: BiteshipTrackingResponse | null = null;
+  try {
+    data = (await response.json()) as BiteshipTrackingResponse;
+  } catch {
+    throw new Error(`Respons pelacakan resi Biteship tidak valid (HTTP ${response.status}).`);
+  }
+
+  if (!response.ok || !data?.success) {
+    const errorMessage = data?.error || data?.message || `Gagal melacak pengiriman Biteship (HTTP ${response.status}).`;
+    throw new Error(errorMessage);
+  }
+
+  return data;
 }

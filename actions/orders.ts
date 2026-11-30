@@ -4,7 +4,7 @@ import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@supabase/supabase-js';
 import { sanitizeAndValidateWhatsApp } from '@/lib/validators';
-import { validateBuyerShippingForm } from '@/lib/checkout-validators';
+import { isValidIndonesianPostalCode, validateBuyerShippingForm } from '@/lib/checkout-validators';
 import { ServerCartItemInput } from '@/types/cart';
 import { BuyerShippingFormData } from '@/types/checkout';
 import { ShippingRate } from '@/types/shipping';
@@ -15,6 +15,7 @@ export interface CreateOrderInput {
   items: ServerCartItemInput[];
   selectedRate: ShippingRate;
   destinationAreaId?: string;
+  destinationPostalCode?: string;
   notes?: string;
 }
 
@@ -80,6 +81,7 @@ function buildWhatsAppOrderMessage(params: {
   storeName: string;
   orderCode: string;
   buyer: BuyerShippingFormData;
+  destinationPostalCode: string;
   items: VerifiedOrderItemSnapshot[];
   subtotalAmount: number;
   selectedRate: ShippingRate;
@@ -87,11 +89,11 @@ function buildWhatsAppOrderMessage(params: {
   totalAmount: number;
   notes?: string;
 }): string {
-  const { storeName, orderCode, buyer, items, subtotalAmount, selectedRate, shippingCost, totalAmount, notes } = params;
+  const { storeName, orderCode, buyer, destinationPostalCode, items, subtotalAmount, selectedRate, shippingCost, totalAmount, notes } = params;
 
   const itemLines = items.map((item, index) => `${index + 1}. ${item.product_name} (${item.quantity}x @ ${formatRupiahText(item.unit_price)}) = ${formatRupiahText(item.subtotal)}`);
 
-  const fullDestination = [buyer.fullAddress, `Kec. ${buyer.district}`, buyer.city, buyer.province].filter(Boolean).join(', ');
+  const fullDestination = [buyer.fullAddress, `Kec. ${buyer.district}`, buyer.city, buyer.province, destinationPostalCode].filter(Boolean).join(', ');
 
   const lines: string[] = [
     `Halo *${storeName}*, saya ingin memesan melalui katalog *KRIYAMANDIRI*:`,
@@ -122,8 +124,22 @@ function buildWhatsAppOrderMessage(params: {
 }
 
 export async function createOrder(input: CreateOrderInput): Promise<CreateOrderResult> {
-  // 1. Validasi data formulir pembeli
-  const buyerValidation = validateBuyerShippingForm(input.buyer);
+  const rawPostalCode = input.destinationPostalCode || input.buyer?.postalCode || '';
+  const cleanDestinationPostalCode = String(rawPostalCode).replace(/\D/g, '').trim();
+
+  if (!isValidIndonesianPostalCode(cleanDestinationPostalCode)) {
+    return {
+      success: false,
+      error: 'Kode pos pengiriman wajib diisi (5 digit angka).',
+    };
+  }
+
+  // 1. Validasi data formulir pembeli termasuk kode pos
+  const buyerValidation = validateBuyerShippingForm({
+    ...input.buyer,
+    postalCode: cleanDestinationPostalCode,
+  });
+
   if (!buyerValidation.isValid) {
     const firstFieldError = Object.values(buyerValidation.errors).find(Boolean);
     return {
@@ -255,7 +271,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     .trim()
     .slice(0, 300);
 
-  // 5. Insert ke tabel public.orders (menggunakan UUID sisi server agar kompatibel dengan RLS anon)
+  // 5. Insert ke tabel public.orders beserta destination_postal_code
   const orderId = randomUUID();
   let orderCode = generateOrderCode();
   let orderInserted = false;
@@ -272,6 +288,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       shipping_city: buyerValidation.sanitizedData.city,
       shipping_province: buyerValidation.sanitizedData.province || null,
       destination_area_id: input.destinationAreaId || null,
+      destination_postal_code: cleanDestinationPostalCode,
       subtotal_amount: subtotalAmount,
       shipping_cost: shippingCost,
       platform_fee: platformFee,
@@ -285,7 +302,6 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       break;
     }
 
-    // Jika order_code kebetulan bentrok (23505), buat kode baru dan ulangi
     if (insertOrderError.code === '23505') {
       orderCode = generateOrderCode();
       continue;
@@ -373,6 +389,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     storeName: store.name,
     orderCode,
     buyer: buyerValidation.sanitizedData,
+    destinationPostalCode: cleanDestinationPostalCode,
     items: itemSnapshots,
     subtotalAmount,
     selectedRate: input.selectedRate,

@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { isValidSlug, RESERVED_SLUGS, sanitizeAndValidateWhatsApp, validateStoreLogoUrl } from '@/lib/validators';
 import { extractOwnedStoragePath } from '@/lib/image-compressor';
 import { stripControlChars } from '@/lib/security';
+import { searchBiteshipArea } from '@/lib/biteship';
 
 export interface StoreInput {
   name: string;
@@ -12,6 +13,7 @@ export interface StoreInput {
   description?: string;
   whatsapp_number: string;
   city: string;
+  origin_postal_code?: string;
   logo_url?: string;
 }
 
@@ -23,6 +25,7 @@ export interface StoreRecord {
   description: string;
   whatsapp_number: string;
   city: string;
+  origin_postal_code: string;
   logo_url: string;
 }
 
@@ -57,15 +60,13 @@ export async function getCurrentUserStore(): Promise<StoreRecord | null> {
     throw new Error('Akses tidak diizinkan. Silakan login terlebih dahulu.');
   }
 
-  const { data, error } = await supabase.from('stores').select('id, user_id, name, slug, description, whatsapp_number, city, logo_url').eq('user_id', user.id).maybeSingle();
+  const { data, error } = await supabase.from('stores').select('id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url').eq('user_id', user.id).maybeSingle();
 
   if (error) {
     console.error('[STORE_ACTION_ERROR] Gagal memuat profil toko:', {
       userId: user.id,
       code: error.code,
       message: error.message,
-      details: error.details,
-      hint: error.hint,
     });
     throw new Error('Gagal memuat profil toko.');
   }
@@ -80,6 +81,7 @@ export async function getCurrentUserStore(): Promise<StoreRecord | null> {
     description: data.description || '',
     whatsapp_number: data.whatsapp_number,
     city: data.city,
+    origin_postal_code: data.origin_postal_code || '',
     logo_url: data.logo_url || '',
   };
 }
@@ -99,11 +101,6 @@ export async function checkSlugAvailability(slug: string, currentStoreId?: strin
 
   const { data, error } = await query.maybeSingle();
   if (error) {
-    console.error('[STORE_ACTION_ERROR] Gagal mengecek ketersediaan slug:', {
-      slug: cleanSlug,
-      code: error.code,
-      message: error.message,
-    });
     return false;
   }
 
@@ -139,7 +136,17 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
     };
   }
 
-  const cleanDescription = input.description ? stripControlChars(input.description, true).trim().slice(0, 500) : null;
+  const cleanOriginPostalCode = String(input.origin_postal_code || '')
+    .replace(/\D/g, '')
+    .trim();
+  if (!/^\d{5}$/.test(cleanOriginPostalCode)) {
+    return {
+      success: false,
+      error: 'Kode pos toko wajib diisi (5 digit angka, contoh: 13720).',
+    };
+  }
+
+  const cleanDescription = input.description ? stripControlChars(input.description, true).trim().slice(0, 300) : null;
 
   const cleanSlug = (input.slug || '').toLowerCase().trim();
   if (RESERVED_SLUGS.has(cleanSlug)) {
@@ -180,29 +187,33 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
     };
   }
 
+  // Otomatis cari origin_area_id Biteship berdasarkan kode pos toko agar kalkulasi ongkir instan akurat
+  let resolvedOriginAreaId: string | undefined;
+  try {
+    const matchedAreas = await searchBiteshipArea(cleanOriginPostalCode);
+    if (matchedAreas.length > 0 && matchedAreas[0]?.id) {
+      resolvedOriginAreaId = matchedAreas[0].id;
+    }
+  } catch (areaErr) {
+    console.warn('[STORE_ORIGIN_AREA_WARN] Gagal resolve origin_area_id saat simpan profil:', areaErr);
+  }
+
   const payload = {
     name: cleanName,
     slug: cleanSlug,
     description: cleanDescription,
     whatsapp_number: phoneValidation.formatted,
     city: cleanCity,
+    origin_postal_code: cleanOriginPostalCode,
+    ...(resolvedOriginAreaId ? { origin_area_id: resolvedOriginAreaId } : {}),
     logo_url: logoValidation.sanitizedUrl,
     updated_at: new Date().toISOString(),
   };
 
   if (existingStoreId) {
-    // Ambil data toko lama untuk memverifikasi kepemilikan & mendapatkan slug lama
     const { data: currentStore, error: fetchError } = await supabase.from('stores').select('id, user_id, slug').eq('id', existingStoreId).maybeSingle();
 
     if (fetchError) {
-      console.error('[STORE_ACTION_ERROR] Gagal membaca toko sebelum update:', {
-        storeId: existingStoreId,
-        userId: user.id,
-        code: fetchError.code,
-        message: fetchError.message,
-        details: fetchError.details,
-        hint: fetchError.hint,
-      });
       return {
         success: false,
         error: mapSupabaseStoreError(fetchError, 'Gagal memeriksa kepemilikan toko.'),
@@ -210,11 +221,6 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
     }
 
     if (!currentStore || currentStore.user_id !== user.id) {
-      console.error('[STORE_ACTION_ERROR] Kepemilikan toko tidak cocok saat update:', {
-        storeId: existingStoreId,
-        authenticatedUserId: user.id,
-        ownerUserId: currentStore?.user_id || null,
-      });
       return {
         success: false,
         error: 'Anda tidak berhak mengedit toko ini.',
@@ -226,18 +232,14 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
       .update(payload)
       .eq('id', existingStoreId)
       .eq('user_id', user.id)
-      .select('id, user_id, name, slug, description, whatsapp_number, city, logo_url')
+      .select('id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url')
       .single();
 
     if (error) {
       console.error('[STORE_ACTION_ERROR] Gagal UPDATE tabel stores:', {
         storeId: existingStoreId,
-        userId: user.id,
-        payload,
         code: error.code,
         message: error.message,
-        details: error.details,
-        hint: error.hint,
       });
       return {
         success: false,
@@ -250,8 +252,10 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
     revalidatePath('/dashboard/profile');
     if (currentStore.slug && currentStore.slug !== cleanSlug) {
       revalidatePath(`/${currentStore.slug}`);
+      revalidatePath(`/${currentStore.slug}/checkout`);
     }
     revalidatePath(`/${cleanSlug}`);
+    revalidatePath(`/${cleanSlug}/checkout`);
 
     return {
       success: true,
@@ -263,11 +267,11 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
         description: data.description || '',
         whatsapp_number: data.whatsapp_number,
         city: data.city,
+        origin_postal_code: data.origin_postal_code || '',
         logo_url: data.logo_url || '',
       },
     };
   } else {
-    // Aturan bisnis MVP: 1 user = 1 toko
     const { data: alreadyOwned } = await supabase.from('stores').select('id').eq('user_id', user.id).maybeSingle();
 
     if (alreadyOwned) {
@@ -283,17 +287,14 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
         ...payload,
         user_id: user.id,
       })
-      .select('id, user_id, name, slug, description, whatsapp_number, city, logo_url')
+      .select('id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url')
       .single();
 
     if (error) {
       console.error('[STORE_ACTION_ERROR] Gagal INSERT tabel stores:', {
         userId: user.id,
-        payload,
         code: error.code,
         message: error.message,
-        details: error.details,
-        hint: error.hint,
       });
       return {
         success: false,
@@ -305,6 +306,7 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
     revalidatePath('/dashboard');
     revalidatePath('/dashboard/profile');
     revalidatePath(`/${cleanSlug}`);
+    revalidatePath(`/${cleanSlug}/checkout`);
 
     return {
       success: true,
@@ -316,16 +318,13 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
         description: data.description || '',
         whatsapp_number: data.whatsapp_number,
         city: data.city,
+        origin_postal_code: data.origin_postal_code || '',
         logo_url: data.logo_url || '',
       },
     };
   }
 }
 
-/**
- * Menghapus toko milik pengguna yang sedang login secara permanen.
- * Seluruh produk terkait otomatis terhapus melalui relasi ON DELETE CASCADE.
- */
 export async function deleteStore(storeId: string): Promise<{ success: boolean }> {
   const cleanStoreId = String(storeId || '').trim();
   if (!cleanStoreId) {
@@ -341,30 +340,20 @@ export async function deleteStore(storeId: string): Promise<{ success: boolean }
     throw new Error('Sesi login berakhir. Silakan login kembali.');
   }
 
-  // 1. Verifikasi kepemilikan toko (user_id harus cocok dengan user aktif)
   const { data: ownedStore, error: fetchError } = await supabase.from('stores').select('id, user_id, slug').eq('id', cleanStoreId).eq('user_id', user.id).maybeSingle();
 
   if (fetchError || !ownedStore) {
     throw new Error('Toko tidak ditemukan atau Anda tidak memiliki hak akses untuk menghapusnya.');
   }
 
-  // 2. Ambil daftar URL foto produk untuk dibersihkan dari Storage agar kuota tetap hemat
   const { data: storeProducts } = await supabase.from('products').select('image_url').eq('store_id', ownedStore.id);
 
-  // 3. Hapus data toko (otomatis menghapus produk terkait via ON DELETE CASCADE)
   const { error: deleteError } = await supabase.from('stores').delete().eq('id', ownedStore.id).eq('user_id', user.id);
 
   if (deleteError) {
-    console.error('[STORE_ACTION_ERROR] Gagal DELETE tabel stores:', {
-      storeId: ownedStore.id,
-      userId: user.id,
-      code: deleteError.code,
-      message: deleteError.message,
-    });
     throw new Error('Gagal menghapus toko. Silakan coba lagi.');
   }
 
-  // 4. Bersihkan file gambar produk di bucket 'product-images' milik user
   if (storeProducts && storeProducts.length > 0) {
     const pathsToRemove = storeProducts.map((item) => extractOwnedStoragePath(item.image_url, user.id)).filter((path): path is string => Boolean(path));
 
