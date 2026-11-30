@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { BiteshipTrackingHistoryItem, OrderStatus, SellerOrderItemRecord, SellerOrderWithDetails, SellerShipmentRecord, ShipmentStatus } from '@/types/shipping';
+import OrderListClient from '@/components/OrderListClient';
 
 export const metadata = {
   title: 'Kelola Pesanan | KRIYAMANDIRI',
