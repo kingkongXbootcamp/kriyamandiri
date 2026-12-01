@@ -9,6 +9,9 @@ import { ServerCartItemInput } from '@/types/cart';
 import { BuyerShippingFormData } from '@/types/checkout';
 import { ShippingRate } from '@/types/shipping';
 
+// Komisi monetisasi pengiriman platform KRIYAMANDIRI (Rp 1.000 flat per pesanan)
+const PLATFORM_FEE_FLAT = 1000;
+
 export interface CreateOrderInput {
   storeSlug: string;
   buyer: BuyerShippingFormData;
@@ -26,6 +29,7 @@ export interface CreateOrderResult {
   whatsappUrl?: string;
   subtotalAmount?: number;
   shippingCost?: number;
+  platformFee?: number;
   totalAmount?: number;
   error?: string;
 }
@@ -86,10 +90,11 @@ function buildWhatsAppOrderMessage(params: {
   subtotalAmount: number;
   selectedRate: ShippingRate;
   shippingCost: number;
+  platformFee: number;
   totalAmount: number;
   notes?: string;
 }): string {
-  const { storeName, orderCode, buyer, destinationPostalCode, items, subtotalAmount, selectedRate, shippingCost, totalAmount, notes } = params;
+  const { storeName, orderCode, buyer, destinationPostalCode, items, subtotalAmount, selectedRate, shippingCost, platformFee, totalAmount, notes } = params;
 
   const itemLines = items.map((item, index) => `${index + 1}. ${item.product_name} (${item.quantity}x @ ${formatRupiahText(item.unit_price)}) = ${formatRupiahText(item.subtotal)}`);
 
@@ -106,6 +111,7 @@ function buildWhatsAppOrderMessage(params: {
     `*Subtotal Barang:* ${formatRupiahText(subtotalAmount)}`,
     `*Kurir:* ${selectedRate.courier_name} - ${selectedRate.service_name} (${selectedRate.estimated_delivery})`,
     `*Ongkos Kirim:* ${formatRupiahText(shippingCost)}`,
+    ...(platformFee > 0 ? [`*Biaya Layanan Platform:* ${formatRupiahText(platformFee)}`] : []),
     `*Total Pembayaran:* ${formatRupiahText(totalAmount)}`,
     '',
     '*Data Penerima:*',
@@ -263,15 +269,16 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     });
   }
 
+  // 5. Hitung ongkos kirim, komisi flat Rp 1.000 per pesanan, dan total akhir
   const shippingCost = Math.max(0, Math.round(Number(input.selectedRate.price) || 0));
-  const platformFee = 0;
+  const platformFee = PLATFORM_FEE_FLAT;
   const totalAmount = subtotalAmount + shippingCost + platformFee;
   const safeTotalWeight = Math.max(250, totalWeightGrams);
   const cleanNotes = String(input.notes || '')
     .trim()
     .slice(0, 300);
 
-  // 5. Insert ke tabel public.orders beserta destination_postal_code
+  // 6. Insert ke tabel public.orders (menyimpan platform_fee, shipping_cost, dan total_amount)
   const orderId = randomUUID();
   let orderCode = generateOrderCode();
   let orderInserted = false;
@@ -328,7 +335,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     };
   }
 
-  // 6. Insert snapshot item ke tabel public.order_items
+  // 7. Insert snapshot item ke tabel public.order_items
   const orderItemRows = itemSnapshots.map((snapshot) => ({
     order_id: orderId,
     product_id: snapshot.product_id,
@@ -355,7 +362,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     };
   }
 
-  // 7. Insert data kurir terpilih ke tabel public.shipments
+  // 8. Insert data kurir terpilih ke tabel public.shipments dengan platform_commission
   const { error: insertShipmentError } = await supabase.from('shipments').insert({
     order_id: orderId,
     store_id: store.id,
@@ -384,7 +391,21 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     };
   }
 
-  // 8. Susun pesan & URL WhatsApp resmi penjual
+  // 9. Catat audit pendapatan komisi ke tabel public.platform_revenue
+  const { error: insertRevenueError } = await supabase.from('platform_revenue').insert({
+    order_id: orderId,
+    amount: platformFee,
+  });
+
+  if (insertRevenueError) {
+    console.warn('[CREATE_ORDER_REVENUE_AUDIT_WARN]', {
+      orderId,
+      code: insertRevenueError.code,
+      message: insertRevenueError.message,
+    });
+  }
+
+  // 10. Susun pesan & URL WhatsApp resmi penjual
   const whatsappMessage = buildWhatsAppOrderMessage({
     storeName: store.name,
     orderCode,
@@ -394,6 +415,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     subtotalAmount,
     selectedRate: input.selectedRate,
     shippingCost,
+    platformFee,
     totalAmount,
     notes: cleanNotes,
   });
@@ -401,6 +423,8 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
   const whatsappUrl = `https://wa.me/${storeWa.formatted}?text=${encodeURIComponent(whatsappMessage)}`;
 
   revalidatePath('/dashboard');
+  revalidatePath('/dashboard/orders');
+  revalidatePath('/dashboard/revenue');
 
   return {
     success: true,
@@ -409,6 +433,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     whatsappUrl,
     subtotalAmount,
     shippingCost,
+    platformFee,
     totalAmount,
   };
 }
