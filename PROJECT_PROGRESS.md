@@ -1,28 +1,22 @@
-# PROJECT_PROGRESS.md - KRIYAMANDIRI
+# PROJECT PROGRESS — KRIYAMANDIRI
 
-## Fase 1: MVP Katalog Instan & WhatsApp (Selesai)
+## Status Fase Pengembangan
 
-- [x] Setup proyek Next.js 15 App Router, TypeScript, Tailwind CSS, dan Supabase
-- [x] Autentikasi penjual (Login, Register, Middleware proteksi dashboard, Logout)
-- [x] Profil toko (`stores`), validasi slug unik, kode pos toko, dan validasi nomor WhatsApp
-- [x] Dashboard penjual mobile-first dengan statistik produk riil
-- [x] Manajemen produk (Tambah 3 langkah, Edit, Hapus dengan konfirmasi, Toggle Tersedia/Habis)
-- [x] Upload foto kamera/galeri HP dengan kompresi WebP otomatis & pembersihan foto lama di Supabase Storage
-- [x] Halaman depan katalog lintas toko (`app/page.tsx`) & halaman katalog per toko (`/[slug]`) dengan Modal Detail Produk
-- [x] Keranjang belanja satu toko per sesi dengan validasi stok/harga di server
-- [x] Halaman checkout dan formulir data pengiriman pembeli (termasuk kode pos 5 digit)
+### Fase 1: Katalog Digital & Checkout WhatsApp — [SELESAI]
 
-## Fase 2: Logistik Biteship & Monetisasi Komisi (Selesai)
+- [x] Inisialisasi proyek Next.js 15, Supabase Auth, dan skema dasar (`stores`, `products`, `categories`).
+- [x] Halaman beranda pencarian produk lintas toko (`app/(main)/page.tsx`) dan halaman toko (`app/(main)/[slug]/page.tsx`).
+- [x] Keranjang belanja interaktif (`CartDrawer`) dan generator pesan pesanan WhatsApp.
 
-- [x] **Fase 2.1 – Langkah 1:** Riset & perbandingan API logistik (Biteship vs Shipper) — Dipilih: **Biteship**
-- [x] **Fase 2.1 – Langkah 2:** Skema database logistik (`06_fase2_logistics_schema.sql`: perluasan `stores` & `products`, tabel `orders`, `order_items`, `shipments`, dan RLS)
-- [x] **Fase 2.1 – Langkah 3:** Layanan klien API Biteship (`types/shipping.ts`, `lib/biteship.ts`, `actions/shipping.ts`) untuk pencarian area, geocoding koordinat, dan cek tarif ongkir reguler & instan
-- [x] **Fase 2.1 – Langkah 4:** UI pilihan kurir `ShippingSelector.tsx` (pengelompokan kurir Instan & Reguler) dan integrasi ke `CheckoutClient.tsx`
-- [x] **Fase 2.1 – Langkah 5:** Penyimpanan pesanan ke database (`orders`, `order_items`, `shipments`) via `actions/orders.ts` dan pengiriman ringkasan ke WhatsApp penjual
-- [x] **Fase 2.1 – Langkah 6:** Dashboard Manajemen Pesanan Penjual (`app/(seller)/dashboard/orders/page.tsx`, `OrderListClient.tsx`, `requestPickup`, `trackShipment`, dan `updateOrderStatus`)
-- [x] **Fase 2.2 – Prompt 7:** Sistem Komisi Pengiriman & Monetisasi (`07_fase2_platform_commission.sql` dengan `orders.platform_fee`, `shipments.platform_commission`, tabel audit `platform_revenue`, perhitungan komisi flat Rp 1.000/pesanan di `actions/orders.ts`, dan dashboard admin `app/(admin)/dashboard/revenue/page.tsx`)
+### Fase 2: Logistik Biteship & Monetisasi Platform — [SELESAI]
 
-## Tahap Selanjutnya (Opsional / Pengembangan Lanjutan)
+- [x] Integrasi kalkulasi ongkos kirim real-time dan pemesanan kurir via Biteship API (`lib/biteship.ts`, `actions/shipping.ts`).
+- [x] Pencatatan pesanan (`orders`, `order_items`, `shipments`) dan komisi platform flat Rp 1.000 (`platform_revenue`).
+- [x] Isolasi penuh Route Groups (`(main)`, `(seller)`, `(admin)`, `(auth)`), middleware proteksi admin, dan gerbang `AdminPasswordGate` di `/admin/revenue`.
 
-- [ ] Webhook otomatis Biteship (`POST /api/webhooks/biteship`) untuk pembaruan status resi real-time tanpa klik manual
-- [ ] Halaman publik Cek Resi pembeli (`/tracking`) menggunakan RPC `get_public_shipment_tracking`
+### Fase 3: Retensi (Modul Kasir POS, Sinkronisasi Stok & Laporan) — [SELESAI]
+
+- [x] **Step 1 — Skema Database POS & Stok (`08_fase3_pos_and_stock_schema.sql`):** Penambahan `products.stock_quantity`, tabel `transactions`, `transaction_items`, `stock_movements`, serta kebijakan RLS per toko.
+- [x] **Step 2 — Logika Sinkronisasi Stok (`actions/stock.ts`, `actions/orders.ts`, `actions/pos.ts`):** Implementasi `reduceStock`, `addStock`, `getLowStockProducts`, dan pemotongan stok otomatis baik dari pesanan online maupun transaksi kasir offline.
+- [x] **Step 3 — UI Dashboard Kasir POS (`app/(seller)/dashboard/pos/page.tsx`, `components/POSClient.tsx`):** Antarmuka kasir _mobile-first_, keranjang interaktif, pilihan pembayaran (`Cash`, `QRIS`, `Transfer`), kalkulator kembalian, dan struk transaksi.
+- [x] **Step 4 — Laporan Penjualan & Stok (`actions/reports.ts`, `app/(seller)/dashboard/reports/page.tsx`, `components/ReportClient.tsx`):** Laporan omzet gabungan (POS + Online), filter periode (`Hari Ini`, `7 Hari`, `30 Hari`), grafik tren harian, Top 5 produk terlaris, dan daftar restok (`stok < 5`).

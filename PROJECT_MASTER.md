@@ -1,101 +1,41 @@
-# PROJECT_MASTER.md - KRIYAMANDIRI
+# PROJECT MASTER — KRIYAMANDIRI
 
-## 1. Gambaran Umum Proyek
+## 1. Ringkasan Platform
 
-**KRIYAMANDIRI** adalah platform katalog online _mobile-first_ untuk UMKM Indonesia yang menghubungkan etalase produk instan dengan pemesanan langsung ke WhatsApp penjual, serta dilengkapi integrasi agregator logistik **Biteship** (kurir instan dan reguler) dan model monetisasi komisi pengiriman per paket.
+**KRIYAMANDIRI** adalah platform digitalisasi operasional dan katalog toko _mobile-first_ untuk UMKM Indonesia yang menggabungkan:
 
-## 2. Stack Teknologi
+1. **Katalog Toko Online & Checkout WhatsApp** (publik tanpa login pembeli).
+2. **Integrasi Logistik & Pengiriman** via Biteship API (cek ongkir otomatis, pickup kurir, pelacakan resi, dan monetisasi komisi platform flat Rp 1.000/pesanan).
+3. **Modul Kasir POS Offline & Sinkronisasi Stok Real-Time** (transaksi tunai/QRIS/transfer di toko fisik yang otomatis memotong stok katalog online).
+4. **Laporan Penjualan & Peringatan Stok** (rekap omzet gabungan POS + Online, produk terlaris, dan peringatan stok menipis).
+5. **Admin Panel Platform Terisolasi** (laporan komisi platform eksklusif dengan autentikasi berlapis).
 
-- **Frontend & Full-stack Framework:** Next.js 15 (App Router), React, TypeScript
-- **Styling:** Tailwind CSS (Mobile-First UI)
-- **Backend, Database, Auth & Storage:** Supabase (PostgreSQL, Row Level Security, Supabase Auth, Supabase Storage)
-- **Agregator Logistik (Fase 2):** Biteship REST API (`maps/areas`, `rates/couriers`, `orders`, `trackings`)
-- **Hosting & Deployment:** Vercel
+---
 
-## 3. Arsitektur & Alur Sistem
+## 2. Arsitektur Teknologi & Struktur Route Group (Next.js 15 App Router)
 
-1. **Fase 1 – Akuisisi & Katalog WhatsApp (Selesai):**
-   - Penjual mendaftarkan profil toko (`/[slug]`), kode pos titik penjemputan, dan mengunggah produk maksimal 3 langkah dengan kompresi WebP otomatis.
-   - Pembeli membuka beranda lintas toko (`/`) maupun katalog per toko (`/[slug]`) tanpa login, mencari produk, melihat detail produk via modal, dan menambah ke keranjang sesi (1 toko per sesi).
-2. **Fase 2 – Logistik Biteship & Monetisasi Komisi (Selesai):**
-   - Pembeli mengisi alamat lengkap dan kode pos (5 digit) di halaman checkout (`/[slug]/checkout`), lalu memilih layanan kurir **Instan** (GoSend, GrabExpress, Lalamove, Borzo, Maxim) maupun **Reguler** (JNE, J&T, SiCepat, AnterAja, ID Express, Ninja, Pos) secara real-time.
-   - Server Action `createOrder` menyimpan pesanan ke `orders`, snapshot item ke `order_items`, detail kurir ke `shipments`, dan catatan audit komisi ke `platform_revenue`, dengan perhitungan komisi platform flat **Rp 1.000** per pesanan sebelum membuka tautan WhatsApp penjual.
-   - Penjual mengelola pesanan masuk, memanggil kurir (`requestPickup`), melacak status (`trackShipment`), dan mencetak resi di `/dashboard/orders`.
-   - Administrator platform memantau total pendapatan komisi dari `orders.platform_fee` dan `shipments.platform_commission` melalui `/dashboard/revenue`.
+- **Framework:** Next.js 15 (App Router, Server Components, Server Actions)
+- **Database & Auth:** Supabase (PostgreSQL, Row Level Security / RLS, Supabase Auth, Supabase Storage)
+- **Logistik:** Biteship REST API (`lib/biteship.ts`)
+- **Styling:** Tailwind CSS (Mobile-first UI)
+- **Deployment:** Vercel
 
-## 4. Struktur Folder Proyek
+### Isolasi Struktur Routing (`app/`)
 
-```text
-kriyamandiri/
-├── docs/
-│   ├── PROJECT_MASTER.md
-│   ├── PROJECT_PROGRESS.md
-│   └── DATABASE_SCHEMA.md
-├── supabase/
-│   └── migrations/
-│       ├── 01_init_stores.sql
-│       ├── 02_init_products.sql
-│       ├── 03_products_policies.sql
-│       ├── 04_storage_delete_policy.sql
-│       ├── 05_public_catalog_rls.sql
-│       ├── 06_fase2_logistics_schema.sql
-│       └── 07_fase2_platform_commission.sql
-├── app/
-│   ├── page.tsx
-│   ├── middleware.ts
-│   ├── (auth)/
-│   │   ├── login/page.tsx
-│   │   └── register/page.tsx
-│   ├── (seller)/
-│   │   └── dashboard/
-│   │       ├── layout.tsx
-│   │       ├── page.tsx
-│   │       ├── profile/page.tsx
-│   │       ├── orders/page.tsx
-│   │       └── products/
-│   │           ├── page.tsx
-│   │           ├── new/page.tsx
-│   │           └── [id]/edit/page.tsx
-│   ├── (admin)/
-│   │   └── dashboard/
-│   │       └── revenue/page.tsx
-│   └── [slug]/
-│       ├── page.tsx
-│       ├── not-found.tsx
-│       └── checkout/page.tsx
-├── actions/
-│   ├── auth.ts
-│   ├── store.ts
-│   ├── dashboard.ts
-│   ├── product.ts
-│   ├── cart.ts
-│   ├── shipping.ts
-│   └── orders.ts
-├── components/
-│   ├── SellerNavigation.tsx
-│   ├── SellerDashboard.tsx
-│   ├── StoreProfileForm.tsx
-│   ├── ProductImageUploader.tsx
-│   ├── ProductForm.tsx
-│   ├── ProductListClient.tsx
-│   ├── PublicCatalogClient.tsx
-│   ├── ProductDetailModal.tsx
-│   ├── CartDrawer.tsx
-│   ├── ShippingSelector.tsx
-│   ├── CheckoutClient.tsx
-│   └── OrderListClient.tsx
-├── lib/
-│   ├── supabase/
-│   ├── validators.ts
-│   ├── product-validators.ts
-│   ├── image-compressor.ts
-│   ├── public-catalog.ts
-│   ├── cart-utils.ts
-│   ├── checkout-validators.ts
-│   └── biteship.ts
-└── types/
-    ├── index.ts
-    ├── cart.ts
-    ├── checkout.ts
-    └── shipping.ts
-```
+- `middleware.ts` & `lib/supabase/middleware.ts`: Proteksi rute `/dashboard/*` (wajib login penjual) dan `/admin/*` (wajib cocok dengan `ADMIN_EMAIL`, redirect ke `/dashboard` jika bukan admin).
+- `app/(main)/`: **Dunia Publik** — Landing page lintas toko (`/`), katalog toko (`/[slug]`), dan checkout (`/[slug]/checkout`) tanpa tautan admin.
+- `app/(seller)/dashboard/`: **Dunia Penjual UMKM** — Ringkasan toko (`/dashboard`), manajemen produk (`/dashboard/products`), pesanan masuk & kurir (`/dashboard/orders`), kasir POS (`/dashboard/pos`), laporan penjualan & stok (`/dashboard/reports`), dan profil toko (`/dashboard/profile`).
+- `app/(admin)/admin/`: **Dunia Admin Platform** — Dashboard pendapatan komisi (`/admin/revenue`) dengan proteksi berlapis (`ADMIN_EMAIL` + `AdminPasswordGate` via `ADMIN_PASSWORD` dan cookie terisolasi `path: '/admin'`).
+- `app/(auth)/`: Halaman masuk (`/login`) dan pendaftaran penjual (`/register`).
+
+---
+
+## 3. Skema Database Utama (`supabase/migrations/`)
+
+1. `stores`: Profil toko UMKM (`id`, `user_id`, `name`, `slug`, `whatsapp_number`, `city`, `origin_postal_code`, `logo_url`, `is_active`).
+2. `products`: Katalog produk (`id`, `store_id`, `category_id`, `name`, `price`, `weight_grams`, `stock_quantity`, `is_available`, `is_active`, `image_url`).
+3. `orders` & `order_items`: Pesanan katalog online beserta ongkos kirim, `platform_fee` (Rp 1.000), dan snapshot item.
+4. `shipments`: Data kurir Biteship (`courier_company`, `courier_type`, `waybill_id`, `platform_commission`, `shipment_status`).
+5. `platform_revenue`: Catatan audit pendapatan komisi platform per pesanan.
+6. `transactions` & `transaction_items`: Transaksi kasir POS offline (`total_amount`, `payment_method`: `cash` | `qris` | `transfer` | `other`).
+7. `stock_movements`: Buku besar mutasi stok masuk/keluar (`product_id`, `store_id`, `movement_type`: `in` | `out`, `quantity`, `reference_id`).
