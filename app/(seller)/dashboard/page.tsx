@@ -1,7 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ClipboardList, ExternalLink, Package, Plus, Settings, ShoppingBag, Store } from 'lucide-react';
+import { BarChart3, Calculator, ClipboardList, ExternalLink, Package, Plus, Settings, ShoppingBag, Store } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import StoreProfileForm from '@/components/StoreProfileForm';
 
@@ -20,6 +20,14 @@ export default async function SellerDashboardPage() {
 
   if (!user) {
     redirect('/login?redirectTo=/dashboard');
+  }
+
+  // Jika akun yang login adalah Admin platform, langsung arahkan ke /admin/revenue
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const currentUserEmail = user.email?.trim().toLowerCase();
+
+  if (adminEmail && currentUserEmail === adminEmail) {
+    redirect('/admin/revenue');
   }
 
   // Ambil data toko milik penjual yang sedang login
@@ -93,18 +101,33 @@ export default async function SellerDashboardPage() {
       </section>
 
       {/* Menu Cepat Penjual */}
-      <section className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+      <section className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'>
         <Link
-          href='/dashboard/orders'
+          href='/dashboard/pos'
+          className='flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-2xs transition hover:border-emerald-400 hover:bg-emerald-50'
+        >
+          <div className='flex items-center gap-3'>
+            <div className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white'>
+              <Calculator className='h-5 w-5' />
+            </div>
+            <div>
+              <p className='text-sm font-extrabold text-slate-900'>Buka Kasir</p>
+              <p className='text-xs text-slate-600'>POS offline & sinkron stok</p>
+            </div>
+          </div>
+        </Link>
+
+        <Link
+          href='/dashboard/reports'
           className='flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50/30'
         >
           <div className='flex items-center gap-3'>
-            <div className='flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700'>
-              <ClipboardList className='h-5 w-5' />
+            <div className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700'>
+              <BarChart3 className='h-5 w-5' />
             </div>
             <div>
-              <p className='text-sm font-extrabold text-slate-900'>Kelola Pesanan</p>
-              <p className='text-xs text-slate-500'>Panggil kurir & cetak resi</p>
+              <p className='text-sm font-extrabold text-slate-900'>Lihat Laporan</p>
+              <p className='text-xs text-slate-500'>Omzet gabungan & stok menipis</p>
             </div>
           </div>
         </Link>
@@ -114,7 +137,7 @@ export default async function SellerDashboardPage() {
           className='flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50/30'
         >
           <div className='flex items-center gap-3'>
-            <div className='flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700'>
+            <div className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700'>
               <Plus className='h-5 w-5' />
             </div>
             <div>
@@ -125,11 +148,26 @@ export default async function SellerDashboardPage() {
         </Link>
 
         <Link
+          href='/dashboard/orders'
+          className='flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50/30'
+        >
+          <div className='flex items-center gap-3'>
+            <div className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700'>
+              <ClipboardList className='h-5 w-5' />
+            </div>
+            <div>
+              <p className='text-sm font-extrabold text-slate-900'>Kelola Pesanan</p>
+              <p className='text-xs text-slate-500'>Panggil kurir & cetak resi</p>
+            </div>
+          </div>
+        </Link>
+
+        <Link
           href='/dashboard/products'
           className='flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50/30'
         >
           <div className='flex items-center gap-3'>
-            <div className='flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700'>
+            <div className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700'>
               <Package className='h-5 w-5' />
             </div>
             <div>
@@ -144,7 +182,7 @@ export default async function SellerDashboardPage() {
           className='flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50/30'
         >
           <div className='flex items-center gap-3'>
-            <div className='flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-700'>
+            <div className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700'>
               <Settings className='h-5 w-5' />
             </div>
             <div>
