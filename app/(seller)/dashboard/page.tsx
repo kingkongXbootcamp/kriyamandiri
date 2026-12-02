@@ -88,7 +88,7 @@ export default async function SellerDashboardPage() {
             <ShoppingBag className='h-4 w-4 text-amber-600' />
           </div>
           <p className='mt-2 text-2xl font-extrabold text-slate-900'>{allOrders.length}</p>
-          <p className='mt-0.5 text-[11px] text-amber-700 font-semibold'>{pendingOrdersCount} menunggu konfirmasi</p>
+          <p className='mt-0.5 text-[11px] font-semibold text-amber-700'>{pendingOrdersCount} menunggu konfirmasi</p>
         </div>
       </section>
 
