@@ -190,7 +190,6 @@ export default async function AdminRevenuePage() {
     redirect('/login?redirectTo=/admin/revenue');
   }
 
-  // Lapis 1: Validasi email admin sesuai process.env.ADMIN_EMAIL
   const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const currentUserEmail = user.email?.trim().toLowerCase();
 
@@ -198,7 +197,6 @@ export default async function AdminRevenuePage() {
     redirect('/dashboard');
   }
 
-  // Lapis 2: Validasi sesi password admin (process.env.ADMIN_PASSWORD)
   const unlocked = await isAdminSessionUnlocked(user.id);
   if (!unlocked) {
     return <AdminPasswordGate adminEmail={user.email || adminEmail} />;
@@ -219,7 +217,6 @@ export default async function AdminRevenuePage() {
 
   return (
     <div className='min-h-screen bg-slate-50'>
-      {/* Header Minimalis Khusus Admin */}
       <header className='sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur'>
         <div className='mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6'>
           <div className='flex items-center gap-2.5'>
@@ -243,7 +240,6 @@ export default async function AdminRevenuePage() {
       </header>
 
       <main className='mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6'>
-        {/* Judul Halaman */}
         <div>
           <h1 className='text-xl font-extrabold text-slate-900 sm:text-2xl'>Laporan Pendapatan Komisi Platform</h1>
           <p className='mt-1 text-xs text-slate-500 sm:text-sm'>
@@ -252,9 +248,7 @@ export default async function AdminRevenuePage() {
           </p>
         </div>
 
-        {/* ================= BAGIAN 1: RINGKASAN PENDAPATAN KOMISI ================= */}
         <section aria-label='Ringkasan Pendapatan Komisi' className='grid grid-cols-1 gap-4 md:grid-cols-3'>
-          {/* Kartu 1: Total Pendapatan Komisi */}
           <div className='rounded-2xl bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-600 p-5 text-white shadow-md'>
             <div className='flex items-start justify-between gap-3'>
               <div>
@@ -282,7 +276,6 @@ export default async function AdminRevenuePage() {
             </div>
           </div>
 
-          {/* Kartu 2: Jumlah Pesanan */}
           <div className='flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs'>
             <div className='flex items-start justify-between gap-3'>
               <div>
@@ -301,7 +294,6 @@ export default async function AdminRevenuePage() {
             </p>
           </div>
 
-          {/* Kartu 3: Rata-rata Komisi per Pesanan */}
           <div className='flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs'>
             <div className='flex items-start justify-between gap-3'>
               <div>
@@ -317,7 +309,6 @@ export default async function AdminRevenuePage() {
           </div>
         </section>
 
-        {/* ================= BAGIAN 2: TABEL DAFTAR PESANAN TERBARU & KOMISI ================= */}
         <section aria-label='Daftar Pesanan Terbaru dan Komisi' className='overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs'>
           <div className='flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-4 sm:px-6'>
             <div>
@@ -378,7 +369,7 @@ export default async function AdminRevenuePage() {
                         <td className='px-4 py-3.5 align-top font-semibold text-slate-800'>{item.buyerName}</td>
 
                         <td className='px-4 py-3.5 align-top'>
-                          <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${statusBadge.className}`}>{statusBadge.label}</span>
+                          <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${statusBadge.badgeClass}`}>{statusBadge.label}</span>
                         </td>
 
                         <td className='px-4 py-3.5 text-right align-top text-slate-700'>
