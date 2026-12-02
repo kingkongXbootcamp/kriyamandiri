@@ -94,8 +94,28 @@ function buildWhatsAppOrderMessage(params: {
   platformFee: number;
   totalAmount: number;
   notes?: string;
+  bankName?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountName?: string | null;
+  qrisUrl?: string | null;
 }): string {
-  const { storeName, orderCode, buyer, destinationPostalCode, items, subtotalAmount, selectedRate, shippingCost, platformFee, totalAmount, notes } = params;
+  const {
+    storeName,
+    orderCode,
+    buyer,
+    destinationPostalCode,
+    items,
+    subtotalAmount,
+    selectedRate,
+    shippingCost,
+    platformFee,
+    totalAmount,
+    notes,
+    bankName,
+    bankAccountNumber,
+    bankAccountName,
+    qrisUrl,
+  } = params;
 
   const itemLines = items.map((item, index) => `${index + 1}. ${item.product_name} (${item.quantity}x @ ${formatRupiahText(item.unit_price)}) = ${formatRupiahText(item.subtotal)}`);
 
@@ -123,6 +143,20 @@ function buildWhatsAppOrderMessage(params: {
 
   if (notes && notes.trim().length > 0) {
     lines.push(`Catatan: ${notes.trim()}`);
+  }
+
+  // Sisipkan informasi rekening bank & QRIS penjual jika sudah diisi di Profil Toko
+  const cleanBankName = String(bankName || '').trim();
+  const cleanAccountNumber = String(bankAccountNumber || '').trim();
+  const cleanAccountName = String(bankAccountName || '').trim();
+  const cleanQrisUrl = String(qrisUrl || '').trim();
+
+  if (cleanBankName || cleanAccountNumber || cleanAccountName || cleanQrisUrl) {
+    lines.push('', '*Informasi Pembayaran Penjual:*');
+    if (cleanBankName) lines.push(`Bank: ${cleanBankName}`);
+    if (cleanAccountNumber) lines.push(`No. Rekening: ${cleanAccountNumber}`);
+    if (cleanAccountName) lines.push(`Atas Nama: ${cleanAccountName}`);
+    if (cleanQrisUrl) lines.push(`QRIS Toko: ${cleanQrisUrl}`);
   }
 
   lines.push('', 'Mohon konfirmasi ketersediaan & detail pembayarannya. Terima kasih!');
@@ -178,12 +212,16 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     };
   }
 
-  // 3. Ambil data toko & validasi nomor WhatsApp resmi penjual
+  // 3. Ambil data toko, nomor WhatsApp resmi, serta info pembayaran (bank & QRIS)
   const cleanSlug = decodeURIComponent(input.storeSlug || '')
     .toLowerCase()
     .trim();
 
-  const { data: store, error: storeError } = await supabase.from('stores').select('id, name, slug, whatsapp_number, city').eq('slug', cleanSlug).maybeSingle();
+  const { data: store, error: storeError } = await supabase
+    .from('stores')
+    .select('id, name, slug, whatsapp_number, city, bank_name, bank_account_number, bank_account_name, qris_url')
+    .eq('slug', cleanSlug)
+    .maybeSingle();
 
   if (storeError || !store) {
     console.error('[CREATE_ORDER_STORE_ERROR]', {
@@ -431,7 +469,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     }
   }
 
-  // 11. Susun pesan & URL WhatsApp resmi penjual
+  // 11. Susun pesan & URL WhatsApp resmi penjual beserta rekening & QRIS
   const whatsappMessage = buildWhatsAppOrderMessage({
     storeName: store.name,
     orderCode,
@@ -444,6 +482,10 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     platformFee,
     totalAmount,
     notes: cleanNotes,
+    bankName: store.bank_name,
+    bankAccountNumber: store.bank_account_number,
+    bankAccountName: store.bank_account_name,
+    qrisUrl: store.qris_url,
   });
 
   const whatsappUrl = `https://wa.me/${storeWa.formatted}?text=${encodeURIComponent(whatsappMessage)}`;

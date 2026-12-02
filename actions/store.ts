@@ -15,6 +15,10 @@ export interface StoreInput {
   city: string;
   origin_postal_code?: string;
   logo_url?: string;
+  bank_name?: string;
+  bank_account_number?: string;
+  bank_account_name?: string;
+  qris_url?: string;
 }
 
 export interface StoreRecord {
@@ -27,6 +31,10 @@ export interface StoreRecord {
   city: string;
   origin_postal_code: string;
   logo_url: string;
+  bank_name: string;
+  bank_account_number: string;
+  bank_account_name: string;
+  qris_url: string;
 }
 
 export interface SaveStoreActionResult {
@@ -34,6 +42,8 @@ export interface SaveStoreActionResult {
   error?: string;
   store?: StoreRecord;
 }
+
+const STORE_SELECT_COLUMNS = 'id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url, bank_name, bank_account_number, bank_account_name, qris_url';
 
 function mapSupabaseStoreError(error: { code?: string; message?: string; details?: string; hint?: string }, fallbackMessage: string): string {
   switch (error.code) {
@@ -60,7 +70,7 @@ export async function getCurrentUserStore(): Promise<StoreRecord | null> {
     throw new Error('Akses tidak diizinkan. Silakan login terlebih dahulu.');
   }
 
-  const { data, error } = await supabase.from('stores').select('id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url').eq('user_id', user.id).maybeSingle();
+  const { data, error } = await supabase.from('stores').select(STORE_SELECT_COLUMNS).eq('user_id', user.id).maybeSingle();
 
   if (error) {
     console.error('[STORE_ACTION_ERROR] Gagal memuat profil toko:', {
@@ -83,6 +93,10 @@ export async function getCurrentUserStore(): Promise<StoreRecord | null> {
     city: data.city,
     origin_postal_code: data.origin_postal_code || '',
     logo_url: data.logo_url || '',
+    bank_name: data.bank_name || '',
+    bank_account_number: data.bank_account_number || '',
+    bank_account_name: data.bank_account_name || '',
+    qris_url: data.qris_url || '',
   };
 }
 
@@ -187,6 +201,26 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
     };
   }
 
+  // Sanitasi dan validasi informasi pembayaran penjual (Bank & QRIS)
+  const cleanBankName = input.bank_name ? stripControlChars(input.bank_name).trim().slice(0, 60) : null;
+
+  const cleanBankAccountNumber = input.bank_account_number
+    ? stripControlChars(input.bank_account_number)
+        .replace(/[^\d\s-]/g, '')
+        .trim()
+        .slice(0, 40)
+    : null;
+
+  const cleanBankAccountName = input.bank_account_name ? stripControlChars(input.bank_account_name).trim().slice(0, 100) : null;
+
+  const qrisValidation = validateStoreLogoUrl(input.qris_url);
+  if (!qrisValidation.valid) {
+    return {
+      success: false,
+      error: 'URL gambar QRIS tidak valid. Gunakan tautan gambar berawalan https://.',
+    };
+  }
+
   // Otomatis cari origin_area_id Biteship berdasarkan kode pos toko agar kalkulasi ongkir instan akurat
   let resolvedOriginAreaId: string | undefined;
   try {
@@ -207,6 +241,10 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
     origin_postal_code: cleanOriginPostalCode,
     ...(resolvedOriginAreaId ? { origin_area_id: resolvedOriginAreaId } : {}),
     logo_url: logoValidation.sanitizedUrl,
+    bank_name: cleanBankName || null,
+    bank_account_number: cleanBankAccountNumber || null,
+    bank_account_name: cleanBankAccountName || null,
+    qris_url: qrisValidation.sanitizedUrl,
     updated_at: new Date().toISOString(),
   };
 
@@ -227,13 +265,7 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
       };
     }
 
-    const { data, error } = await supabase
-      .from('stores')
-      .update(payload)
-      .eq('id', existingStoreId)
-      .eq('user_id', user.id)
-      .select('id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url')
-      .single();
+    const { data, error } = await supabase.from('stores').update(payload).eq('id', existingStoreId).eq('user_id', user.id).select(STORE_SELECT_COLUMNS).single();
 
     if (error) {
       console.error('[STORE_ACTION_ERROR] Gagal UPDATE tabel stores:', {
@@ -269,6 +301,10 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
         city: data.city,
         origin_postal_code: data.origin_postal_code || '',
         logo_url: data.logo_url || '',
+        bank_name: data.bank_name || '',
+        bank_account_number: data.bank_account_number || '',
+        bank_account_name: data.bank_account_name || '',
+        qris_url: data.qris_url || '',
       },
     };
   } else {
@@ -287,7 +323,7 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
         ...payload,
         user_id: user.id,
       })
-      .select('id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url')
+      .select(STORE_SELECT_COLUMNS)
       .single();
 
     if (error) {
@@ -320,6 +356,10 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
         city: data.city,
         origin_postal_code: data.origin_postal_code || '',
         logo_url: data.logo_url || '',
+        bank_name: data.bank_name || '',
+        bank_account_number: data.bank_account_number || '',
+        bank_account_name: data.bank_account_name || '',
+        qris_url: data.qris_url || '',
       },
     };
   }

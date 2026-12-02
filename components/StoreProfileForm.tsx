@@ -14,6 +14,10 @@ interface StoreData {
   city: string;
   origin_postal_code?: string;
   logo_url?: string;
+  bank_name?: string;
+  bank_account_number?: string;
+  bank_account_name?: string;
+  qris_url?: string;
 }
 
 export default function StoreProfileForm({ initialData }: { initialData?: StoreData | null }) {
@@ -26,6 +30,10 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
     city: initialData?.city || '',
     origin_postal_code: initialData?.origin_postal_code || '',
     logo_url: initialData?.logo_url || '',
+    bank_name: initialData?.bank_name || '',
+    bank_account_number: initialData?.bank_account_number || '',
+    bank_account_name: initialData?.bank_account_name || '',
+    qris_url: initialData?.qris_url || '',
   });
 
   const [loading, setLoading] = useState(false);
@@ -34,7 +42,10 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
   const [copied, setCopied] = useState(false);
 
   const baseDomain = process.env.NEXT_PUBLIC_APP_URL || 'kriyamandiri.id';
-  const cleanDomain = baseDomain.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const cleanDomain = baseDomain
+    .replace(/^https?:\/\//, '')
+    .replace(/\/$/, '')
+    .trim();
   const publicStoreUrl = `https://${cleanDomain}/${formData.slug || 'nama-toko'}`;
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -94,6 +105,12 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
       return;
     }
 
+    const qrisCheck = validateStoreLogoUrl(formData.qris_url);
+    if (!qrisCheck.valid) {
+      setErrorMessage('URL gambar QRIS tidak valid. Gunakan tautan gambar berawalan https://.');
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -122,6 +139,10 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
           city: result.store.city,
           origin_postal_code: result.store.origin_postal_code,
           logo_url: result.store.logo_url,
+          bank_name: result.store.bank_name,
+          bank_account_number: result.store.bank_account_number,
+          bank_account_name: result.store.bank_account_name,
+          qris_url: result.store.qris_url,
         });
       }
 
@@ -278,6 +299,84 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
             placeholder='https://domain.com/logo.jpg'
             className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm'
           />
+        </div>
+
+        {/* Bagian Informasi Pembayaran Penjual (Bank & QRIS) */}
+        <div className='pt-4 border-t border-gray-200 space-y-4'>
+          <div>
+            <h2 className='text-sm font-bold text-gray-900'>Informasi Pembayaran Penjual (Opsional)</h2>
+            <p className='text-xs text-gray-500 mt-0.5'>
+              Nomor rekening dan tautan QRIS ini akan otomatis dicantumkan di pesan WhatsApp pesanan pembeli agar pembayaran langsung masuk ke rekening Anda.
+            </p>
+          </div>
+
+          <div className='grid grid-cols-1 sm:grid-cols-2 gap-4'>
+            <div>
+              <label htmlFor='store-bank-name' className='block text-sm font-medium text-gray-700 mb-1'>
+                Nama Bank
+              </label>
+              <input
+                id='store-bank-name'
+                type='text'
+                maxLength={60}
+                value={formData.bank_name || ''}
+                onChange={(e) => setFormData({ ...formData, bank_name: e.target.value })}
+                placeholder='Contoh: BCA / BRI / Mandiri'
+                className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm'
+              />
+            </div>
+
+            <div>
+              <label htmlFor='store-bank-account-number' className='block text-sm font-medium text-gray-700 mb-1'>
+                Nomor Rekening
+              </label>
+              <input
+                id='store-bank-account-number'
+                type='text'
+                inputMode='numeric'
+                maxLength={40}
+                value={formData.bank_account_number || ''}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    bank_account_number: e.target.value.replace(/[^\d\s-]/g, ''),
+                  })
+                }
+                placeholder='Contoh: 1234567890'
+                className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm font-mono'
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor='store-bank-account-name' className='block text-sm font-medium text-gray-700 mb-1'>
+              Nama Pemilik Rekening (Atas Nama)
+            </label>
+            <input
+              id='store-bank-account-name'
+              type='text'
+              maxLength={100}
+              value={formData.bank_account_name || ''}
+              onChange={(e) => setFormData({ ...formData, bank_account_name: e.target.value })}
+              placeholder='Contoh: Metha Madethen'
+              className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm'
+            />
+          </div>
+
+          <div>
+            <label htmlFor='store-qris-url' className='block text-sm font-medium text-gray-700 mb-1'>
+              URL Gambar QRIS (Opsional)
+            </label>
+            <input
+              id='store-qris-url'
+              type='url'
+              value={formData.qris_url || ''}
+              onChange={(e) => setFormData({ ...formData, qris_url: e.target.value })}
+              placeholder='https://domain.com/qris-toko.jpg'
+              className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm'
+            />
+            <p className='text-xs text-gray-400 mt-1'>Masukkan tautan gambar QRIS toko Anda berawalan https://.</p>
+          </div>
         </div>
 
         {/* Tombol Simpan */}
