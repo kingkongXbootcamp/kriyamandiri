@@ -1,12 +1,16 @@
 import React from 'react';
 import Link from 'next/link';
 
-export default function PublicFooter() {
+export interface PublicFooterProps {
+  hasFloatingCartBar?: boolean;
+}
+
+export default function PublicFooter({ hasFloatingCartBar = false }: PublicFooterProps) {
   const currentYear = new Date().getFullYear();
 
   return (
-    <footer className='mt-auto border-t border-slate-200 bg-white'>
-      <div className='mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 px-4 py-5 text-xs text-slate-500 sm:flex-row sm:px-6'>
+    <footer className={`mt-auto border-t border-slate-200 bg-white ${hasFloatingCartBar ? 'pt-5 pb-24 sm:py-5' : 'py-5'}`}>
+      <div className='mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 px-4 text-xs text-slate-500 sm:flex-row sm:px-6'>
         <div className='flex flex-wrap items-center justify-center gap-2 text-center sm:justify-start sm:text-left'>
           <span className='font-extrabold text-slate-800'>KRIYAMANDIRI</span>
           <span>•</span>
