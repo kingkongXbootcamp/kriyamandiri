@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { createClient } from '@supabase/supabase-js';
 import { sanitizeAndValidateWhatsApp } from '@/lib/validators';
 import { isValidIndonesianPostalCode, validateBuyerShippingForm } from '@/lib/checkout-validators';
+import { reduceStock } from '@/actions/stock';
 import { ServerCartItemInput } from '@/types/cart';
 import { BuyerShippingFormData } from '@/types/checkout';
 import { ShippingRate } from '@/types/shipping';
@@ -203,7 +204,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     };
   }
 
-  // 4. Gabungkan kuantitas & verifikasi harga + berat produk langsung dari database
+  // 4. Gabungkan kuantitas & verifikasi harga + berat + stok produk langsung dari database
   const quantityMap = new Map<string, number>();
   for (const item of input.items) {
     const qty = Math.floor(Number(item.quantity));
@@ -217,7 +218,11 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
   }
 
   const productIds = Array.from(quantityMap.keys());
-  const { data: dbProducts, error: productsError } = await supabase.from('products').select('id, name, price, weight_grams, is_active, is_available').eq('store_id', store.id).in('id', productIds);
+  const { data: dbProducts, error: productsError } = await supabase
+    .from('products')
+    .select('id, name, price, weight_grams, stock_quantity, is_active, is_available')
+    .eq('store_id', store.id)
+    .in('id', productIds);
 
   if (productsError || !dbProducts) {
     console.error('[CREATE_ORDER_PRODUCTS_ERROR]', {
@@ -252,6 +257,14 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
       };
     }
 
+    const currentStock = Number(dbProduct.stock_quantity) || 0;
+    if (currentStock > 0 && currentStock < quantity) {
+      return {
+        success: false,
+        error: `Maaf, stok "${dbProduct.name}" tersisa ${currentStock} unit.`,
+      };
+    }
+
     const unitPrice = Math.max(0, Math.round(Number(dbProduct.price) || 0));
     const unitWeight = Number(dbProduct.weight_grams) > 0 ? Math.round(Number(dbProduct.weight_grams)) : 250;
     const itemSubtotal = unitPrice * quantity;
@@ -278,7 +291,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     .trim()
     .slice(0, 300);
 
-  // 6. Insert ke tabel public.orders (menyimpan platform_fee, shipping_cost, dan total_amount)
+  // 6. Insert ke tabel public.orders
   const orderId = randomUUID();
   let orderCode = generateOrderCode();
   let orderInserted = false;
@@ -405,7 +418,20 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
     });
   }
 
-  // 10. Susun pesan & URL WhatsApp resmi penjual
+  // 10. Sinkronisasi stok produk & catat pergerakan stok keluar (stock_movements)
+  for (const snapshot of itemSnapshots) {
+    const stockResult = await reduceStock(snapshot.product_id, snapshot.quantity, orderId);
+    if (!stockResult.success) {
+      console.warn('[CREATE_ORDER_STOCK_SYNC_WARN]', {
+        orderId,
+        productId: snapshot.product_id,
+        quantity: snapshot.quantity,
+        error: stockResult.error,
+      });
+    }
+  }
+
+  // 11. Susun pesan & URL WhatsApp resmi penjual
   const whatsappMessage = buildWhatsAppOrderMessage({
     storeName: store.name,
     orderCode,
@@ -422,8 +448,11 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
 
   const whatsappUrl = `https://wa.me/${storeWa.formatted}?text=${encodeURIComponent(whatsappMessage)}`;
 
+  revalidatePath('/');
+  revalidatePath(`/${store.slug}`);
   revalidatePath('/dashboard');
   revalidatePath('/dashboard/orders');
+  revalidatePath('/dashboard/products');
   revalidatePath('/admin/revenue');
 
   return {
