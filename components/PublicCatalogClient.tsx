@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { PublicStore, PublicProduct } from '@/lib/public-catalog';
 import { CartItem } from '@/types/cart';
 import { calculateCartSummary, formatRupiah, loadSingleStoreSessionCart, saveSingleStoreSessionCart, syncCartWithCatalog } from '@/lib/cart-utils';
@@ -62,11 +62,11 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
     searchInputRef.current?.focus();
   };
 
-  // Satu klik menambahkan 1 barang (dengan validasi stok habis)
-  const handleAddOneItem = (product: PublicProduct) => {
+  // Tambahkan 1 item ke keranjang dan kembalikan status keberhasilan
+  const handleAddOneItem = useCallback((product: PublicProduct): boolean => {
     if (!product.is_available) {
       setCartNotice(`Maaf, stok "${product.name}" sedang habis.`);
-      return;
+      return false;
     }
 
     setCartItems((prev) => {
@@ -92,34 +92,67 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
       };
       return updated;
     });
-  };
+
+    return true;
+  }, []);
+
+  // Handler khusus dari Modal Detail: tambah item -> tutup modal -> buka CartDrawer
+  const handleAddFromModal = useCallback(
+    (product: PublicProduct) => {
+      const added = handleAddOneItem(product);
+      if (added) {
+        setSelectedProduct(null);
+        setIsCartOpen(true);
+      }
+    },
+    [handleAddOneItem],
+  );
+
+  // Tutup modal detail lalu buka CartDrawer
+  const handleOpenCartFromModal = useCallback(() => {
+    setSelectedProduct(null);
+    setIsCartOpen(true);
+  }, []);
 
   // Tambah kuantitas dari dalam keranjang
-  const handleIncreaseQty = (productId: string) => {
-    const catalogProduct = products.find((p) => p.id === productId);
-    if (!catalogProduct || !catalogProduct.is_available) {
-      setCartNotice('Produk ini sudah habis dan tidak dapat ditambah.');
-      return;
-    }
+  const handleIncreaseQty = useCallback(
+    (productId: string) => {
+      const catalogProduct = products.find((p) => p.id === productId);
+      if (!catalogProduct || !catalogProduct.is_available) {
+        setCartNotice('Produk ini sudah habis dan tidak dapat ditambah.');
+        return;
+      }
 
-    setCartItems((prev) => prev.map((item) => (item.productId === productId ? { ...item, price: catalogProduct.price, quantity: item.quantity + 1 } : item)));
-  };
+      setCartItems((prev) =>
+        prev.map((item) =>
+          item.productId === productId
+            ? {
+                ...item,
+                price: catalogProduct.price,
+                quantity: item.quantity + 1,
+              }
+            : item,
+        ),
+      );
+    },
+    [products],
+  );
 
   // Kurangi kuantitas (hapus otomatis jika mencapai 0)
-  const handleDecreaseQty = (productId: string) => {
+  const handleDecreaseQty = useCallback((productId: string) => {
     setCartItems((prev) => prev.map((item) => (item.productId === productId ? { ...item, quantity: item.quantity - 1 } : item)).filter((item) => item.quantity > 0));
-  };
+  }, []);
 
   // Hapus satu produk dari keranjang
-  const handleRemoveItem = (productId: string) => {
+  const handleRemoveItem = useCallback((productId: string) => {
     setCartItems((prev) => prev.filter((item) => item.productId !== productId));
-  };
+  }, []);
 
   // Kosongkan seluruh keranjang toko aktif
-  const handleClearCart = () => {
+  const handleClearCart = useCallback(() => {
     setCartItems([]);
     setIsCartOpen(false);
-  };
+  }, []);
 
   // Hitung ringkasan subtotal & total harga
   const cartSummary = useMemo(() => calculateCartSummary(cartItems), [cartItems]);
@@ -302,7 +335,11 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
                       ) : qtyInCart === 0 ? (
                         <button
                           type='button'
-                          onClick={() => handleAddOneItem(product)}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleAddOneItem(product);
+                          }}
                           className='w-full py-2 px-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-1 touch-manipulation'
                         >
                           <span>+ Keranjang</span>
@@ -311,7 +348,11 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
                         <div className='flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl p-1'>
                           <button
                             type='button'
-                            onClick={() => handleDecreaseQty(product.id)}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleDecreaseQty(product.id);
+                            }}
                             aria-label={`Kurangi jumlah ${product.name}`}
                             className='w-7 h-7 rounded-lg bg-white text-emerald-800 font-extrabold text-sm shadow-sm hover:bg-emerald-100 transition flex items-center justify-center touch-manipulation'
                           >
@@ -320,7 +361,11 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
                           <span className='text-xs font-extrabold text-emerald-900'>{qtyInCart}</span>
                           <button
                             type='button'
-                            onClick={() => handleAddOneItem(product)}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleAddOneItem(product);
+                            }}
                             aria-label={`Tambah jumlah ${product.name}`}
                             className='w-7 h-7 rounded-lg bg-emerald-600 text-white font-extrabold text-sm shadow-sm hover:bg-emerald-700 transition flex items-center justify-center touch-manipulation'
                           >
@@ -335,13 +380,6 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
             })}
           </section>
         )}
-
-        {/* Footer */}
-        <footer className='pt-4 text-center'>
-          <p className='text-[11px] text-gray-400'>
-            Katalog online oleh <span className='font-bold text-gray-600'>KRIYAMANDIRI</span>
-          </p>
-        </footer>
       </main>
 
       {/* 5. Sticky Floating Bar Ringkasan Keranjang di Bagian Bawah Layar HP */}
@@ -349,7 +387,7 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
         <div
           role='region'
           aria-label='Ringkasan Keranjang'
-          className='fixed bottom-0 left-0 right-0 z-40 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-white via-white to-transparent pointer-events-none'
+          className='fixed bottom-0 left-0 right-0 z-50 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-white via-white to-transparent pointer-events-none'
         >
           <button
             type='button'
@@ -406,8 +444,9 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
         storeName={store.name}
         quantityInCart={selectedProduct ? quantityMap.get(selectedProduct.id) || 0 : 0}
         onClose={() => setSelectedProduct(null)}
-        onAddOneItem={handleAddOneItem}
+        onAddOneItem={handleAddFromModal}
         onDecreaseQty={handleDecreaseQty}
+        onOpenCart={handleOpenCartFromModal}
       />
     </div>
   );

@@ -12,9 +12,10 @@ interface ProductDetailModalProps {
   onClose: () => void;
   onAddOneItem: (product: PublicProduct) => void;
   onDecreaseQty: (productId: string) => void;
+  onOpenCart?: () => void;
 }
 
-export default function ProductDetailModal({ product, storeName, quantityInCart, onClose, onAddOneItem, onDecreaseQty }: ProductDetailModalProps) {
+export default function ProductDetailModal({ product, storeName, quantityInCart, onClose, onAddOneItem, onDecreaseQty, onOpenCart }: ProductDetailModalProps) {
   // Tutup modal dengan tombol Escape & kunci scroll halaman belakang saat terbuka
   useEffect(() => {
     if (!product) return;
@@ -44,6 +45,13 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
     if (e.target === e.currentTarget) {
       onClose();
     }
+  };
+
+  // Tambah produk ke keranjang dan langsung tutup modal (CartDrawer terbuka oleh parent)
+  const handleAddAndProceed = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onAddOneItem(product);
   };
 
   return createPortal(
@@ -134,7 +142,7 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
           ) : quantityInCart === 0 ? (
             <button
               type='button'
-              onClick={() => onAddOneItem(product)}
+              onClick={handleAddAndProceed}
               className='w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-sm font-extrabold rounded-2xl shadow-sm transition flex items-center justify-center gap-2 touch-manipulation'
             >
               <svg className='w-4 h-4' fill='none' stroke='currentColor' viewBox='0 0 24 24'>
@@ -147,7 +155,11 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
               <div className='flex-1 flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-2xl p-1.5'>
                 <button
                   type='button'
-                  onClick={() => onDecreaseQty(product.id)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onDecreaseQty(product.id);
+                  }}
                   aria-label={`Kurangi jumlah ${product.name}`}
                   className='w-10 h-10 rounded-xl bg-white text-emerald-800 font-extrabold text-base shadow-sm hover:bg-emerald-100 transition flex items-center justify-center touch-manipulation'
                 >
@@ -159,7 +171,7 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
                 </div>
                 <button
                   type='button'
-                  onClick={() => onAddOneItem(product)}
+                  onClick={handleAddAndProceed}
                   aria-label={`Tambah jumlah ${product.name}`}
                   className='w-10 h-10 rounded-xl bg-emerald-600 text-white font-extrabold text-base shadow-sm hover:bg-emerald-700 transition flex items-center justify-center touch-manipulation'
                 >
@@ -167,8 +179,20 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
                 </button>
               </div>
 
-              <button type='button' onClick={onClose} className='py-3.5 px-5 bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold rounded-2xl transition shrink-0 touch-manipulation'>
-                Selesai
+              <button
+                type='button'
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (onOpenCart) {
+                    onOpenCart();
+                  } else {
+                    onClose();
+                  }
+                }}
+                className='py-3.5 px-5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold rounded-2xl transition shrink-0 touch-manipulation'
+              >
+                Lihat Keranjang
               </button>
             </div>
           )}
