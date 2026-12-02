@@ -424,7 +424,7 @@ export async function createOrder(input: CreateOrderInput): Promise<CreateOrderR
 
   revalidatePath('/dashboard');
   revalidatePath('/dashboard/orders');
-  revalidatePath('/dashboard/revenue');
+  revalidatePath('/admin/revenue');
 
   return {
     success: true,

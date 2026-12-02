@@ -32,28 +32,47 @@ export async function updateSession(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
-  const isDashboardRoute = pathname.startsWith('/dashboard');
-  const isAdminRevenueRoute = pathname.startsWith('/dashboard/revenue');
+  const isAdminRoute = pathname.startsWith('/admin');
+  const isLegacyAdminRoute = pathname.startsWith('/dashboard/revenue');
+  const isSellerDashboardRoute = pathname.startsWith('/dashboard');
 
-  // 1. Wajib login untuk mengakses seluruh area /dashboard
-  if (!user && isDashboardRoute) {
+  // 1. Alihkan URL lama /dashboard/revenue ke rute terisolasi /admin/revenue
+  if (isLegacyAdminRoute) {
     const url = request.nextUrl.clone();
-    url.pathname = '/login';
-    url.searchParams.set('redirectTo', pathname);
+    url.pathname = '/admin/revenue';
+    url.search = '';
     return NextResponse.redirect(url);
   }
 
-  // 2. Proteksi eksklusif halaman Admin Revenue (/dashboard/revenue)
-  if (user && isAdminRevenueRoute) {
+  // 2. Proteksi Ketat Dunia Admin (/admin/*)
+  if (isAdminRoute) {
+    if (!user) {
+      const url = request.nextUrl.clone();
+      url.pathname = '/login';
+      url.searchParams.set('redirectTo', pathname);
+      return NextResponse.redirect(url);
+    }
+
     const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
     const currentUserEmail = user.email?.trim().toLowerCase();
 
+    // Jika bukan akun admin (Kingkong Bootcamp), alihkan ke dashboard penjual
     if (!adminEmail || currentUserEmail !== adminEmail) {
       const url = request.nextUrl.clone();
       url.pathname = '/dashboard';
       url.search = '';
       return NextResponse.redirect(url);
     }
+
+    return supabaseResponse;
+  }
+
+  // 3. Proteksi Area Penjual (/dashboard/*)
+  if (!user && isSellerDashboardRoute) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/login';
+    url.searchParams.set('redirectTo', pathname);
+    return NextResponse.redirect(url);
   }
 
   return supabaseResponse;
