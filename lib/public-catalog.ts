@@ -5,66 +5,42 @@ export interface PublicStore {
   name: string;
   slug: string;
   description: string | null;
+  whatsapp_number: string;
   city: string;
-  logo_url: string | null;
-  origin_area_id?: string | null;
   origin_postal_code?: string | null;
-  origin_address?: string | null;
+  logo_url: string | null;
+  bank_name?: string | null;
+  bank_account_number?: string | null;
+  bank_account_name?: string | null;
+  qris_url?: string | null;
+}
+
+export interface PublicProductVariant {
+  id: string;
+  name: string;
+  price: number;
+  weight_grams: number;
+  stock_quantity: number;
+  is_active?: boolean;
 }
 
 export interface PublicProduct {
   id: string;
   name: string;
+  description: string | null;
   price: number;
   weight_grams?: number;
-  description: string | null;
+  stock_quantity?: number;
   image_url: string | null;
   is_available: boolean;
+  variants?: PublicProductVariant[];
 }
 
-export interface PublicProductStoreSummary {
-  id: string;
-  name: string;
-  slug: string;
-  city: string;
-}
-
-export interface PublicProductWithStore extends PublicProduct {
-  stores: PublicProductStoreSummary | null;
-}
-
-interface RawProductWithStoreRow {
-  id: string;
-  name: string;
-  price: number | string;
-  weight_grams?: number | string | null;
-  description: string | null;
-  image_url: string | null;
-  is_available: boolean;
-  stores: PublicProductStoreSummary | PublicProductStoreSummary[] | null;
-}
-
-const RESERVED_SLUGS = new Set(['dashboard', 'login', 'register', 'auth', 'api', 'admin', 'settings', 'favicon.ico', 'robots.txt', 'sitemap.xml']);
-
-function isInternalOrInvalidSlug(cleanSlug: string): boolean {
-  if (!cleanSlug || RESERVED_SLUGS.has(cleanSlug)) {
-    return true;
-  }
-  if (cleanSlug.startsWith('__nextjs') || cleanSlug.startsWith('_next') || cleanSlug.startsWith('.')) {
-    return true;
-  }
-  return false;
-}
-
-function createPublicSupabaseClient() {
+function createPublicCatalogClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
 
-  if (!supabaseUrl || !supabaseAnonKey || supabaseUrl.includes('project-id-anda')) {
-    console.error('[PUBLIC_CATALOG_ERROR] NEXT_PUBLIC_SUPABASE_URL atau NEXT_PUBLIC_SUPABASE_ANON_KEY belum diisi dengan kredensial asli:', {
-      supabaseUrl: supabaseUrl || '(kosong)',
-      hasAnonKey: Boolean(supabaseAnonKey),
-    });
+  if (!supabaseUrl || !supabaseAnonKey) {
     return null;
   }
 
@@ -77,181 +53,115 @@ function createPublicSupabaseClient() {
   });
 }
 
-function normalizeProductWithStore(row: RawProductWithStoreRow): PublicProductWithStore {
-  const normalizedStore = Array.isArray(row.stores) ? row.stores[0] || null : row.stores || null;
-
-  return {
-    id: row.id,
-    name: row.name,
-    price: Number(row.price) || 0,
-    weight_grams: Number(row.weight_grams) > 0 ? Number(row.weight_grams) : 250,
-    description: row.description,
-    image_url: row.image_url,
-    is_available: Boolean(row.is_available),
-    stores: normalizedStore
-      ? {
-          id: normalizedStore.id,
-          name: normalizedStore.name,
-          slug: normalizedStore.slug,
-          city: normalizedStore.city,
-        }
-      : null,
-  };
-}
-
-export async function getAllPublicProducts(limit = 48): Promise<PublicProductWithStore[]> {
-  const supabase = createPublicSupabaseClient();
-  if (!supabase) {
-    return [];
-  }
-
-  const { data, error } = await supabase
-    .from('products')
-    .select(
-      `
-      id,
-      name,
-      price,
-      weight_grams,
-      description,
-      image_url,
-      is_available,
-      stores!inner (
-        id,
-        name,
-        slug,
-        city
-      )
-    `,
-    )
-    .eq('is_active', true)
-    .order('is_available', { ascending: false })
-    .order('created_at', { ascending: false })
-    .limit(limit);
-
-  if (error) {
-    console.error('[PUBLIC_CATALOG_ERROR] Gagal query getAllPublicProducts:', {
-      code: error.code,
-      message: error.message,
-      details: error.details,
-    });
-    return [];
-  }
-
-  return ((data || []) as unknown as RawProductWithStoreRow[]).map(normalizeProductWithStore);
-}
-
-export async function searchAllProducts(query: string, limit = 48): Promise<PublicProductWithStore[]> {
-  const cleanQuery = String(query || '').trim();
-  if (!cleanQuery) {
-    return getAllPublicProducts(limit);
-  }
-
-  const supabase = createPublicSupabaseClient();
-  if (!supabase) {
-    return [];
-  }
-
-  const escapedQuery = cleanQuery.replace(/[\\%_]/g, (char) => `\\${char}`);
-
-  const { data, error } = await supabase
-    .from('products')
-    .select(
-      `
-      id,
-      name,
-      price,
-      weight_grams,
-      description,
-      image_url,
-      is_available,
-      stores!inner (
-        id,
-        name,
-        slug,
-        city
-      )
-    `,
-    )
-    .eq('is_active', true)
-    .ilike('name', `%${escapedQuery}%`)
-    .order('is_available', { ascending: false })
-    .order('created_at', { ascending: false })
-    .limit(limit);
-
-  if (error) {
-    console.error('[PUBLIC_CATALOG_ERROR] Gagal query searchAllProducts:', {
-      query: cleanQuery,
-      code: error.code,
-      message: error.message,
-      details: error.details,
-    });
-    return [];
-  }
-
-  return ((data || []) as unknown as RawProductWithStoreRow[]).map(normalizeProductWithStore);
-}
-
 export async function getPublicStoreBySlug(slug: string): Promise<PublicStore | null> {
   const cleanSlug = decodeURIComponent(slug || '')
     .toLowerCase()
     .trim();
+  if (!cleanSlug) return null;
 
-  if (isInternalOrInvalidSlug(cleanSlug)) {
+  const supabase = createPublicCatalogClient();
+  if (!supabase) return null;
+
+  const { data, error } = await supabase
+    .from('stores')
+    .select('id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url, bank_name, bank_account_number, bank_account_name, qris_url')
+    .eq('slug', cleanSlug)
+    .eq('is_active', true)
+    .maybeSingle();
+
+  if (error || !data) {
     return null;
   }
 
-  const supabase = createPublicSupabaseClient();
-  if (!supabase) {
-    return null;
-  }
-
-  const { data, error } = await supabase.from('stores').select('id, name, slug, description, city, logo_url, origin_area_id, origin_postal_code, origin_address').eq('slug', cleanSlug).maybeSingle();
-
-  if (error) {
-    console.error('[PUBLIC_CATALOG_ERROR] Gagal query tabel stores:', {
-      slug: cleanSlug,
-      code: error.code,
-      message: error.message,
-      details: error.details,
-      hint: error.hint,
-    });
-    return null;
-  }
-
-  if (!data) {
-    return null;
-  }
-
-  return data;
+  return {
+    id: data.id,
+    name: data.name,
+    slug: data.slug,
+    description: data.description || null,
+    whatsapp_number: data.whatsapp_number,
+    city: data.city || '',
+    origin_postal_code: data.origin_postal_code || null,
+    logo_url: data.logo_url || null,
+    bank_name: data.bank_name || null,
+    bank_account_number: data.bank_account_number || null,
+    bank_account_name: data.bank_account_name || null,
+    qris_url: data.qris_url || null,
+  };
 }
 
 export async function getPublicProductsByStoreId(storeId: string): Promise<PublicProduct[]> {
-  const supabase = createPublicSupabaseClient();
-  if (!supabase) {
-    return [];
-  }
+  const cleanStoreId = String(storeId || '').trim();
+  if (!cleanStoreId) return [];
+
+  const supabase = createPublicCatalogClient();
+  if (!supabase) return [];
 
   const { data, error } = await supabase
     .from('products')
-    .select('id, name, price, weight_grams, description, image_url, is_available')
-    .eq('store_id', storeId)
+    .select(
+      `
+      id,
+      name,
+      description,
+      price,
+      weight_grams,
+      stock_quantity,
+      image_url,
+      is_available,
+      product_variants (
+        id,
+        name,
+        price,
+        weight_grams,
+        stock_quantity,
+        is_active
+      )
+    `,
+    )
+    .eq('store_id', cleanStoreId)
     .eq('is_active', true)
-    .order('is_available', { ascending: false })
     .order('created_at', { ascending: false });
 
-  if (error) {
-    console.error('[PUBLIC_CATALOG_ERROR] Gagal query tabel products:', {
-      storeId,
-      code: error.code,
-      message: error.message,
-    });
+  if (error || !data) {
     return [];
   }
 
-  return (data || []).map((item) => ({
-    ...item,
-    price: Number(item.price),
-    weight_grams: Number(item.weight_grams) > 0 ? Number(item.weight_grams) : 250,
-  }));
+  return data.map((item) => {
+    const rawVariants = Array.isArray(item.product_variants) ? item.product_variants : [];
+
+    const variants: PublicProductVariant[] = rawVariants
+      .filter((v) => v.is_active !== false)
+      .map((v) => ({
+        id: v.id,
+        name: v.name,
+        price: Math.max(0, Number(v.price) || 0),
+        weight_grams: Math.max(1, Number(v.weight_grams) || 250),
+        stock_quantity: Math.max(0, Number(v.stock_quantity) || 0),
+        is_active: Boolean(v.is_active),
+      }))
+      .sort((a, b) => a.price - b.price);
+
+    return {
+      id: item.id,
+      name: item.name,
+      description: item.description || null,
+      price: Math.max(0, Number(item.price) || 0),
+      weight_grams: Math.max(1, Number(item.weight_grams) || 250),
+      stock_quantity: Math.max(0, Number(item.stock_quantity) || 0),
+      image_url: item.image_url || null,
+      is_available: Boolean(item.is_available),
+      variants,
+    };
+  });
+}
+
+export async function getPublicCatalogBySlug(slug: string): Promise<{
+  store: PublicStore;
+  products: PublicProduct[];
+} | null> {
+  const store = await getPublicStoreBySlug(slug);
+  if (!store) return null;
+
+  const products = await getPublicProductsByStoreId(store.id);
+  return { store, products };
 }

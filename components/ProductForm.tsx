@@ -1,8 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Check, ImageOff } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  ImageOff,
+  Layers,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import {
   formatRupiahInput,
   parseRupiahToNumber,
@@ -20,9 +27,18 @@ interface ProductFormProps {
   initialData?: ProductRecord | null;
 }
 
+interface VariantFormRow {
+  localKey: string;
+  id?: string;
+  name: string;
+  priceFormatted: string;
+  weightGrams: string;
+  stockQuantity: string;
+}
+
 const STEP_LABELS = [
   { num: 1 as const, label: "Foto" },
-  { num: 2 as const, label: "Nama & Harga" },
+  { num: 2 as const, label: "Nama & Varian" },
   { num: 3 as const, label: "Stok & Simpan" },
 ];
 
@@ -31,11 +47,39 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
   const isEditMode = Boolean(initialData?.id);
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [imageUrl, setImageUrl] = useState<string>(initialData?.image_url || "");
+  const [imageUrl, setImageUrl] = useState<string>(
+    initialData?.image_url || ""
+  );
   const [name, setName] = useState<string>(initialData?.name || "");
+
+  // State produk tunggal (ketika varian tidak dipakai)
   const [priceFormatted, setPriceFormatted] = useState<string>(
     initialData?.price ? formatRupiahInput(initialData.price) : ""
   );
+  const [weightGrams, setWeightGrams] = useState<string>(
+    initialData?.weight_grams ? String(initialData.weight_grams) : "250"
+  );
+  const [stockQuantity, setStockQuantity] = useState<string>(
+    initialData?.stock_quantity !== undefined
+      ? String(initialData.stock_quantity)
+      : "10"
+  );
+
+  // State daftar varian produk
+  const [variants, setVariants] = useState<VariantFormRow[]>(() => {
+    if (initialData?.variants && initialData.variants.length > 0) {
+      return initialData.variants.map((v, idx) => ({
+        localKey: v.id || `init-${idx}`,
+        id: v.id,
+        name: v.name,
+        priceFormatted: formatRupiahInput(v.price),
+        weightGrams: String(v.weight_grams || 250),
+        stockQuantity: String(v.stock_quantity ?? 0),
+      }));
+    }
+    return [];
+  });
+
   const [description, setDescription] = useState<string>(
     initialData?.description || ""
   );
@@ -46,6 +90,127 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
   const [uploadingImage, setUploadingImage] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>("");
+
+  const hasVariants = variants.length > 0;
+
+  // Ringkasan harga terendah & total stok dari daftar varian untuk pratinjau
+  const variantSummary = useMemo(() => {
+    if (!hasVariants) return null;
+    const prices = variants.map((v) => parseRupiahToNumber(v.priceFormatted));
+    const validPrices = prices.filter((p) => p > 0);
+    const minPrice = validPrices.length > 0 ? Math.min(...validPrices) : 0;
+    const totalStock = variants.reduce(
+      (sum, v) => sum + Math.max(0, Math.floor(Number(v.stockQuantity) || 0)),
+      0
+    );
+    return { minPrice, totalStock };
+  }, [hasVariants, variants]);
+
+  const handleAddVariantRow = () => {
+    setError("");
+    setVariants((prev) => {
+      // Jika baru pertama kali menambah varian dan harga tunggal sudah diisi, jadikan varian pertama
+      if (prev.length === 0 && parseRupiahToNumber(priceFormatted) > 0) {
+        return [
+          {
+            localKey: `var-${Date.now()}-1`,
+            name: "",
+            priceFormatted,
+            weightGrams: weightGrams || "250",
+            stockQuantity: stockQuantity || "0",
+          },
+          {
+            localKey: `var-${Date.now()}-2`,
+            name: "",
+            priceFormatted: "",
+            weightGrams: "500",
+            stockQuantity: "0",
+          },
+        ];
+      }
+
+      return [
+        ...prev,
+        {
+          localKey: `var-${Date.now()}-${prev.length + 1}`,
+          name: "",
+          priceFormatted: "",
+          weightGrams: "250",
+          stockQuantity: "0",
+        },
+      ];
+    });
+  };
+
+  const handleUpdateVariantRow = (
+    localKey: string,
+    field: keyof Omit<VariantFormRow, "localKey" | "id">,
+    value: string
+  ) => {
+    setVariants((prev) =>
+      prev.map((row) =>
+        row.localKey === localKey ? { ...row, [field]: value } : row
+      )
+    );
+  };
+
+  const handleRemoveVariantRow = (localKey: string) => {
+    setError("");
+    setVariants((prev) => prev.filter((row) => row.localKey !== localKey));
+  };
+
+  const validateStep2 = (): boolean => {
+    const cleanName = name.trim();
+    if (cleanName.length < 2) {
+      setError("Nama produk wajib diisi minimal 2 karakter.");
+      return false;
+    }
+
+    if (hasVariants) {
+      const seen = new Set<string>();
+      for (let i = 0; i < variants.length; i++) {
+        const v = variants[i];
+        const vName = v.name.trim();
+        if (!vName) {
+          setError(`Nama varian ke-${i + 1} wajib diisi.`);
+          return false;
+        }
+        if (seen.has(vName.toLowerCase())) {
+          setError(`Nama varian "${vName}" tidak boleh sama.`);
+          return false;
+        }
+        seen.add(vName.toLowerCase());
+
+        const vPrice = parseRupiahToNumber(v.priceFormatted);
+        if (vPrice < 100) {
+          setError(`Harga varian "${vName}" minimal Rp 100.`);
+          return false;
+        }
+
+        const vWeight = Math.round(Number(v.weightGrams) || 0);
+        if (vWeight < 1) {
+          setError(`Berat varian "${vName}" wajib diisi (minimal 1 gram).`);
+          return false;
+        }
+      }
+      return true;
+    }
+
+    const numericPrice = parseRupiahToNumber(priceFormatted);
+    const check = validateProductInput({ name: cleanName, price: numericPrice });
+    if (!check.isValid) {
+      setError(check.error || "Periksa kembali nama dan harga produk.");
+      return false;
+    }
+
+    const numericWeight = Math.round(Number(weightGrams) || 0);
+    if (numericWeight < 1) {
+      setError("Berat produk wajib diisi (minimal 1 gram).");
+      return false;
+    }
+
+    return true;
+  };
 
   const handleCancel = async () => {
     if (imageUrl && imageUrl !== initialData?.image_url) {
@@ -62,12 +227,7 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
     }
 
     if (step === 2) {
-      const numericPrice = parseRupiahToNumber(priceFormatted);
-      const check = validateProductInput({ name, price: numericPrice });
-      if (!check.isValid) {
-        setError(check.error || "Periksa kembali nama dan harga produk.");
-        return;
-      }
+      if (!validateStep2()) return;
       setStep(3);
     }
   };
@@ -76,27 +236,49 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
     e.preventDefault();
     setError("");
 
-    const numericPrice = parseRupiahToNumber(priceFormatted);
-    const check = validateProductInput({
-      name,
-      price: numericPrice,
-      description,
-    });
-
-    if (!check.isValid) {
-      setError(check.error || "Data produk belum valid.");
+    if (!validateStep2()) {
+      setStep(2);
       return;
     }
+
+    const variantPayload = hasVariants
+      ? variants.map((v) => ({
+          id: v.id,
+          name: v.name.trim(),
+          price: parseRupiahToNumber(v.priceFormatted),
+          weight_grams: Math.max(1, Math.round(Number(v.weightGrams) || 250)),
+          stock_quantity: Math.max(
+            0,
+            Math.floor(Number(v.stockQuantity) || 0)
+          ),
+          is_active: true,
+        }))
+      : [];
+
+    const fallbackPrice = hasVariants
+      ? Math.min(...variantPayload.map((v) => v.price))
+      : parseRupiahToNumber(priceFormatted);
+
+    const fallbackWeight = hasVariants
+      ? variantPayload[0].weight_grams
+      : Math.max(1, Math.round(Number(weightGrams) || 250));
+
+    const fallbackStock = hasVariants
+      ? variantPayload.reduce((sum, v) => sum + v.stock_quantity, 0)
+      : Math.max(0, Math.floor(Number(stockQuantity) || 0));
 
     setSaving(true);
     try {
       await saveProduct(
         {
           name,
-          price: numericPrice,
+          price: fallbackPrice,
+          weight_grams: fallbackWeight,
+          stock_quantity: fallbackStock,
           description,
           image_url: imageUrl || null,
           is_available: isAvailable,
+          variants: variantPayload,
         },
         initialData?.id
       );
@@ -218,18 +400,20 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
           </div>
         )}
 
-        {/* LANGKAH 2: NAMA & HARGA */}
+        {/* LANGKAH 2: NAMA, HARGA, & VARIAN PRODUK */}
         {step === 2 && (
           <div className="space-y-4">
             <div>
               <h2 className="text-sm font-extrabold text-slate-900">
-                2. Nama & Harga Produk
+                2. Nama, Harga & Varian Produk
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Masukkan nama produk yang jelas dan harga satuan dalam Rupiah.
+                Isi nama produk, lalu atur harga tunggal atau tambahkan beberapa
+                varian ukuran/kemasan.
               </p>
             </div>
 
+            {/* Nama Produk Induk */}
             <div>
               <label
                 htmlFor="product-name"
@@ -243,35 +427,226 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
                 maxLength={150}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Contoh: Sambal Roa Kemasan Botol 150gr"
+                placeholder="Contoh: Spaghetti Brulee Premium"
                 className="h-12 w-full rounded-xl border border-slate-300 px-3.5 text-base text-slate-900 placeholder-slate-400 transition focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 sm:text-sm"
                 autoFocus
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="product-price"
-                className="mb-1.5 block text-xs font-bold text-slate-700"
-              >
-                Harga Satuan (Rupiah) <span className="text-rose-600">*</span>
-              </label>
-              <div className="relative flex items-center">
-                <span className="pointer-events-none absolute left-3.5 text-sm font-extrabold text-slate-500">
-                  Rp
-                </span>
-                <input
-                  id="product-price"
-                  type="text"
-                  inputMode="numeric"
-                  value={priceFormatted}
-                  onChange={(e) =>
-                    setPriceFormatted(formatRupiahInput(e.target.value))
-                  }
-                  placeholder="25.000"
-                  className="h-12 w-full rounded-xl border border-slate-300 pl-10 pr-3.5 text-base font-bold text-slate-900 placeholder-slate-400 transition focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 sm:text-sm"
-                />
+            {/* Mode Harga Tunggal (Tampil jika belum ada varian) */}
+            {!hasVariants && (
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5">
+                <div>
+                  <label
+                    htmlFor="product-price"
+                    className="mb-1.5 block text-xs font-bold text-slate-700"
+                  >
+                    Harga Satuan (Rupiah){" "}
+                    <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative flex items-center">
+                    <span className="pointer-events-none absolute left-3.5 text-sm font-extrabold text-slate-500">
+                      Rp
+                    </span>
+                    <input
+                      id="product-price"
+                      type="text"
+                      inputMode="numeric"
+                      value={priceFormatted}
+                      onChange={(e) =>
+                        setPriceFormatted(formatRupiahInput(e.target.value))
+                      }
+                      placeholder="45.000"
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3.5 text-base font-bold text-slate-900 placeholder-slate-400 transition focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 sm:text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="product-weight"
+                      className="mb-1 block text-xs font-bold text-slate-700"
+                    >
+                      Berat (Gram) *
+                    </label>
+                    <input
+                      id="product-weight"
+                      type="number"
+                      min={1}
+                      max={500000}
+                      value={weightGrams}
+                      onChange={(e) => setWeightGrams(e.target.value)}
+                      placeholder="500"
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="product-stock"
+                      className="mb-1 block text-xs font-bold text-slate-700"
+                    >
+                      Stok Tersedia
+                    </label>
+                    <input
+                      id="product-stock"
+                      type="number"
+                      min={0}
+                      max={999999}
+                      value={stockQuantity}
+                      onChange={(e) => setStockQuantity(e.target.value)}
+                      placeholder="10"
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
               </div>
+            )}
+
+            {/* Bagian Daftar Varian Produk */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Layers className="h-4 w-4 text-emerald-700" />
+                  <span className="text-xs font-extrabold text-slate-800">
+                    Varian Produk ({variants.length})
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddVariantRow}
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800 transition hover:bg-emerald-100"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambah Varian</span>
+                </button>
+              </div>
+
+              {!hasVariants ? (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-3 text-[11px] text-slate-500">
+                  Punya beberapa ukuran atau rasa (contoh:{" "}
+                  <strong>Brulee 500gr</strong> &{" "}
+                  <strong>Brulee 1400gr</strong>)? Klik{" "}
+                  <strong>+ Tambah Varian</strong> untuk mengatur harga, berat,
+                  dan stok masing-masing.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {variants.map((variant, index) => (
+                    <div
+                      key={variant.localKey}
+                      className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/30 p-3.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                          Varian #{index + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRemoveVariantRow(variant.localKey)
+                          }
+                          aria-label={`Hapus varian ${index + 1}`}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-rose-600 transition hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                          Nama Varian *
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={100}
+                          value={variant.name}
+                          onChange={(e) =>
+                            handleUpdateVariantRow(
+                              variant.localKey,
+                              "name",
+                              e.target.value
+                            )
+                          }
+                          placeholder={
+                            index === 0
+                              ? "Contoh: Brulee 500gr"
+                              : "Contoh: Brulee 1400gr"
+                          }
+                          className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-emerald-600"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                            Harga (Rp) *
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={variant.priceFormatted}
+                            onChange={(e) =>
+                              handleUpdateVariantRow(
+                                variant.localKey,
+                                "priceFormatted",
+                                formatRupiahInput(e.target.value)
+                              )
+                            }
+                            placeholder="45.000"
+                            className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-extrabold text-slate-900 outline-none focus:border-emerald-600 sm:text-sm"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                            Berat (gr) *
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={500000}
+                            value={variant.weightGrams}
+                            onChange={(e) =>
+                              handleUpdateVariantRow(
+                                variant.localKey,
+                                "weightGrams",
+                                e.target.value
+                              )
+                            }
+                            placeholder="500"
+                            className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none focus:border-emerald-600 sm:text-sm"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-slate-700">
+                            Stok
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={999999}
+                            value={variant.stockQuantity}
+                            onChange={(e) =>
+                              handleUpdateVariantRow(
+                                variant.localKey,
+                                "stockQuantity",
+                                e.target.value
+                              )
+                            }
+                            placeholder="10"
+                            className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none focus:border-emerald-600 sm:text-sm"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2.5 pt-2">
@@ -290,7 +665,7 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
                 onClick={handleNextStep}
                 className="min-h-[48px] w-2/3 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.98]"
               >
-                Lanjut: Deskripsi & Stok
+                Lanjut: Deskripsi & Simpan
               </button>
             </div>
           </div>
@@ -301,35 +676,56 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
           <div className="space-y-4">
             <div>
               <h2 className="text-sm font-extrabold text-slate-900">
-                3. Deskripsi & Status Stok
+                3. Deskripsi & Status Katalog
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Periksa ringkasan produk dan tentukan ketersediaan stok.
+                Periksa ringkasan produk dan tentukan ketersediaan di katalog.
               </p>
             </div>
 
             {/* Kartu Pratinjau Produk */}
-            <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-              {imageUrl ? (
-                <img
-                  src={imageUrl}
-                  alt={name}
-                  className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 bg-white object-cover"
-                />
-              ) : (
-                <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl bg-slate-200 text-[10px] text-slate-500">
-                  <ImageOff className="h-4 w-4" />
-                  <span>No Foto</span>
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center gap-3">
+                {imageUrl ? (
+                  <img
+                    src={imageUrl}
+                    alt={name}
+                    className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 bg-white object-cover"
+                  />
+                ) : (
+                  <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl bg-slate-200 text-[10px] text-slate-500">
+                    <ImageOff className="h-4 w-4" />
+                    <span>No Foto</span>
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold text-slate-900">
+                    {name}
+                  </p>
+                  <p className="mt-0.5 text-xs font-extrabold text-emerald-700">
+                    {hasVariants && variantSummary
+                      ? `Mulai Rp ${formatRupiahInput(variantSummary.minPrice)} (${variants.length} varian • Total stok ${variantSummary.totalStock})`
+                      : `Rp ${priceFormatted || "0"} • ${weightGrams || 250}gr • Stok ${stockQuantity || 0}`}
+                  </p>
+                </div>
+              </div>
+
+              {hasVariants && (
+                <div className="flex flex-wrap gap-1.5 border-t border-slate-200 pt-2">
+                  {variants.map((v) => (
+                    <span
+                      key={v.localKey}
+                      className="rounded-lg border border-emerald-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                    >
+                      {v.name}:{" "}
+                      <strong className="text-emerald-700">
+                        Rp {v.priceFormatted}
+                      </strong>{" "}
+                      ({v.weightGrams}gr • stok {v.stockQuantity || 0})
+                    </span>
+                  ))}
                 </div>
               )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-bold text-slate-900">
-                  {name}
-                </p>
-                <p className="mt-0.5 text-xs font-extrabold text-emerald-700">
-                  Rp {priceFormatted || "0"}
-                </p>
-              </div>
             </div>
 
             <div>
@@ -346,7 +742,7 @@ export default function ProductForm({ userId, initialData }: ProductFormProps) {
                 maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Contoh: Pedas gurih, kemasan botol segel 150gr."
+                placeholder="Contoh: Menu panggang creamy dengan topping keju melimpah."
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-base text-slate-900 placeholder-slate-400 transition focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 sm:text-sm"
               />
             </div>

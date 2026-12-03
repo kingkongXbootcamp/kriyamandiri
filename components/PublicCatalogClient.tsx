@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import { PublicStore, PublicProduct } from '@/lib/public-catalog';
+import { PublicStore, PublicProduct, PublicProductVariant } from '@/lib/public-catalog';
 import { CartItem } from '@/types/cart';
-import { calculateCartSummary, formatRupiah, loadSingleStoreSessionCart, saveSingleStoreSessionCart, syncCartWithCatalog } from '@/lib/cart-utils';
+import { calculateCartSummary, formatRupiah, getCartItemKey, loadSingleStoreSessionCart, saveSingleStoreSessionCart, syncCartWithCatalog } from '@/lib/cart-utils';
 import CartDrawer from '@/components/CartDrawer';
 import ProductDetailModal from '@/components/ProductDetailModal';
 
@@ -21,7 +21,7 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
   const [selectedProduct, setSelectedProduct] = useState<PublicProduct | null>(null);
   const [cartNotice, setCartNotice] = useState<string | null>(null);
 
-  // 1. Muat keranjang sesi (satu toko per sesi) & sinkronkan stok/harga dari database
+  // 1. Muat keranjang sesi (satu toko per sesi) & sinkronkan stok/harga varian dari database
   useEffect(() => {
     const { items: sessionItems, replacedPreviousStoreName } = loadSingleStoreSessionCart(store);
 
@@ -45,15 +45,16 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
     saveSingleStoreSessionCart(store, cartItems);
   }, [cartItems, store, hydrated]);
 
-  // Pencarian instan berdasarkan nama produk
+  // Pencarian instan berdasarkan nama produk maupun nama varian
   const filteredProducts = useMemo(() => {
     const normalizedQuery = searchQuery.toLowerCase().trim();
     if (!normalizedQuery) return products;
 
     const keywords = normalizedQuery.split(/\s+/);
     return products.filter((product) => {
-      const productName = product.name.toLowerCase();
-      return keywords.every((word) => productName.includes(word));
+      const variantNames = (product.variants || []).map((v) => v.name).join(' ');
+      const searchableText = `${product.name} ${variantNames}`.toLowerCase();
+      return keywords.every((word) => searchableText.includes(word));
     });
   }, [products, searchQuery]);
 
@@ -62,44 +63,69 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
     searchInputRef.current?.focus();
   };
 
-  // Tambahkan 1 item ke keranjang dan kembalikan status keberhasilan
-  const handleAddOneItem = useCallback((product: PublicProduct): boolean => {
+  // Tambahkan 1 item (dengan atau tanpa varian) ke keranjang
+  const handleAddOneItem = useCallback((product: PublicProduct, variant?: PublicProductVariant | null): boolean => {
     if (!product.is_available) {
       setCartNotice(`Maaf, stok "${product.name}" sedang habis.`);
       return false;
     }
 
+    if (variant && variant.stock_quantity === 0) {
+      setCartNotice(`Maaf, stok "${product.name} (${variant.name})" sedang habis.`);
+      return false;
+    }
+
+    const targetVariantId = variant ? variant.id : null;
+    const targetVariantName = variant ? variant.name : null;
+    const unitPrice = variant ? variant.price : product.price;
+    const unitWeight = variant ? variant.weight_grams : product.weight_grams;
+    const maxStock = variant ? variant.stock_quantity : product.stock_quantity;
+
+    let addedSuccessfully = true;
+
     setCartItems((prev) => {
-      const existingIndex = prev.findIndex((i) => i.productId === product.id);
+      const targetKey = getCartItemKey(product.id, targetVariantId);
+      const existingIndex = prev.findIndex((i) => getCartItemKey(i.productId, i.variant_id) === targetKey);
+
       if (existingIndex === -1) {
         return [
           ...prev,
           {
             productId: product.id,
+            variant_id: targetVariantId,
+            variant_name: targetVariantName,
             name: product.name,
-            price: product.price,
+            price: unitPrice,
+            weight_grams: unitWeight,
             image_url: product.image_url,
             quantity: 1,
           },
         ];
       }
 
+      const currentQty = prev[existingIndex].quantity;
+      if (typeof maxStock === 'number' && maxStock > 0 && currentQty >= maxStock) {
+        setCartNotice(`Maksimal stok "${product.name}${targetVariantName ? ` (${targetVariantName})` : ''}" adalah ${maxStock} unit.`);
+        addedSuccessfully = false;
+        return prev;
+      }
+
       const updated = [...prev];
       updated[existingIndex] = {
         ...updated[existingIndex],
-        price: product.price,
-        quantity: updated[existingIndex].quantity + 1,
+        price: unitPrice,
+        quantity: currentQty + 1,
       };
       return updated;
     });
 
-    return true;
+    return addedSuccessfully;
   }, []);
 
   // Handler khusus dari Modal Detail: tambah item -> tutup modal -> buka CartDrawer
   const handleAddFromModal = useCallback(
-    (product: PublicProduct) => {
-      const added = handleAddOneItem(product);
+    (product: PublicProduct, variant?: PublicProductVariant | null) => {
+      const added = handleAddOneItem(product, variant);
       if (added) {
         setSelectedProduct(null);
         setIsCartOpen(true);
@@ -114,38 +140,32 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
     setIsCartOpen(true);
   }, []);
 
-  // Tambah kuantitas dari dalam keranjang
+  // Tambah kuantitas dari dalam keranjang (mendukung variantId)
   const handleIncreaseQty = useCallback(
-    (productId: string) => {
+    (productId: string, variantId?: string | null) => {
       const catalogProduct = products.find((p) => p.id === productId);
       if (!catalogProduct || !catalogProduct.is_available) {
         setCartNotice('Produk ini sudah habis dan tidak dapat ditambah.');
         return;
       }
 
-      setCartItems((prev) =>
-        prev.map((item) =>
-          item.productId === productId
-            ? {
-                ...item,
-                price: catalogProduct.price,
-                quantity: item.quantity + 1,
-              }
-            : item,
-        ),
-      );
+      const matchedVariant = variantId ? (catalogProduct.variants || []).find((v) => v.id === variantId) || null : null;
+
+      handleAddOneItem(catalogProduct, matchedVariant);
     },
-    [products],
+    [products, handleAddOneItem],
   );
 
   // Kurangi kuantitas (hapus otomatis jika mencapai 0)
-  const handleDecreaseQty = useCallback((productId: string) => {
-    setCartItems((prev) => prev.map((item) => (item.productId === productId ? { ...item, quantity: item.quantity - 1 } : item)).filter((item) => item.quantity > 0));
+  const handleDecreaseQty = useCallback((productId: string, variantId?: string | null) => {
+    const targetKey = getCartItemKey(productId, variantId);
+    setCartItems((prev) => prev.map((item) => (getCartItemKey(item.productId, item.variant_id) === targetKey ? { ...item, quantity: item.quantity - 1 } : item)).filter((item) => item.quantity > 0));
   }, []);
 
-  // Hapus satu produk dari keranjang
-  const handleRemoveItem = useCallback((productId: string) => {
-    setCartItems((prev) => prev.filter((item) => item.productId !== productId));
+  // Hapus satu baris produk/varian dari keranjang
+  const handleRemoveItem = useCallback((productId: string, variantId?: string | null) => {
+    const targetKey = getCartItemKey(productId, variantId);
+    setCartItems((prev) => prev.filter((item) => getCartItemKey(item.productId, item.variant_id) !== targetKey));
   }, []);
 
   // Kosongkan seluruh keranjang toko aktif
@@ -157,9 +177,22 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
   // Hitung ringkasan subtotal & total harga
   const cartSummary = useMemo(() => calculateCartSummary(cartItems), [cartItems]);
 
-  // Map kuantitas cepat per productId untuk rendering kartu produk & modal
-  const quantityMap = useMemo(() => {
-    return new Map(cartItems.map((item) => [item.productId, item.quantity]));
+  // Map kuantitas per (productId::variantId) untuk modal detail & keranjang
+  const cartQuantitiesByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cartItems) {
+      map.set(getCartItemKey(item.productId, item.variant_id), item.quantity);
+    }
+    return map;
+  }, [cartItems]);
+
+  // Total kuantitas per productId (akumulasi semua varian) untuk badge kartu katalog
+  const totalQuantityByProductId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cartItems) {
+      map.set(item.productId, (map.get(item.productId) || 0) + item.quantity);
+    }
+    return map;
   }, [cartItems]);
 
   const hasActiveSearch = searchQuery.trim().length > 0;
@@ -205,7 +238,7 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
         </div>
       </header>
 
-      {/* Kontainer Utama Mobile-First (pb-32 agar kartu paling bawah tidak tertutup floating cart bar) */}
+      {/* Kontainer Utama Mobile-First */}
       <main className='flex-1 w-full max-w-lg mx-auto px-3.5 pt-4 pb-32 space-y-4'>
         {/* Notifikasi Sesi / Validasi Stok */}
         {cartNotice && (
@@ -274,8 +307,12 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
         ) : (
           <section aria-label='Daftar Produk' className='grid grid-cols-2 gap-3'>
             {filteredProducts.map((product, index) => {
-              const qtyInCart = quantityMap.get(product.id) || 0;
-              const isOutOfStock = !product.is_available;
+              const activeVariants = (product.variants || []).filter((v) => v.is_active !== false);
+              const hasVariants = activeVariants.length > 0;
+              const qtyInCart = totalQuantityByProductId.get(product.id) || 0;
+              const isOutOfStock = !product.is_available || (hasVariants && activeVariants.every((v) => v.stock_quantity === 0));
+
+              const lowestPrice = hasVariants ? Math.min(...activeVariants.map((v) => v.price)) : product.price;
 
               return (
                 <article
@@ -309,19 +346,27 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
                     <span className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-sm ${isOutOfStock ? 'bg-gray-900/85 text-white' : 'bg-emerald-600/95 text-white'}`}>
                       {isOutOfStock ? 'Stok Habis' : 'Tersedia'}
                     </span>
+
+                    {hasVariants && (
+                      <span className='absolute bottom-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-white/95 text-emerald-800 border border-emerald-200 shadow-xs'>
+                        {activeVariants.length} Varian
+                      </span>
+                    )}
                   </div>
 
-                  {/* Detail & Tombol Tambah Satu Klik */}
+                  {/* Detail & Tombol Tambah / Pilih Varian */}
                   <div className='p-3 flex-1 flex flex-col justify-between gap-2.5'>
                     <div>
                       <h3 className='text-xs sm:text-sm font-bold text-gray-900 group-hover:text-emerald-700 line-clamp-2 leading-snug transition-colors'>{product.name}</h3>
 
                       {product.description && <p className='text-[11px] text-gray-500 line-clamp-2 mt-1 leading-normal'>{product.description}</p>}
 
-                      <p className={`text-sm font-extrabold mt-1.5 ${isOutOfStock ? 'text-gray-400' : 'text-emerald-700'}`}>{formatRupiah(product.price)}</p>
+                      <p className={`text-sm font-extrabold mt-1.5 ${isOutOfStock ? 'text-gray-400' : 'text-emerald-700'}`}>
+                        {hasVariants ? `Mulai ${formatRupiah(lowestPrice)}` : formatRupiah(product.price)}
+                      </p>
                     </div>
 
-                    {/* Area Tombol Keranjang (stopPropagation agar tidak ikut membuka modal) */}
+                    {/* Area Tombol Keranjang */}
                     <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                       {isOutOfStock ? (
                         <button
@@ -332,13 +377,27 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
                         >
                           Stok Habis
                         </button>
+                      ) : hasVariants ? (
+                        <button
+                          type='button'
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setSelectedProduct(product);
+                          }}
+                          className={`w-full py-2 px-2.5 text-xs font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-1 touch-manipulation ${
+                            qtyInCart > 0 ? 'bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100' : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          }`}
+                        >
+                          <span>{qtyInCart > 0 ? `Pilih Varian (${qtyInCart} di keranjang)` : 'Pilih Varian'}</span>
+                        </button>
                       ) : qtyInCart === 0 ? (
                         <button
                           type='button'
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            handleAddOneItem(product);
+                            handleAddOneItem(product, null);
                           }}
                           className='w-full py-2 px-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-1 touch-manipulation'
                         >
@@ -351,7 +410,7 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              handleDecreaseQty(product.id);
+                              handleDecreaseQty(product.id, null);
                             }}
                             aria-label={`Kurangi jumlah ${product.name}`}
                             className='w-7 h-7 rounded-lg bg-white text-emerald-800 font-extrabold text-sm shadow-sm hover:bg-emerald-100 transition flex items-center justify-center touch-manipulation'
@@ -364,7 +423,7 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              handleAddOneItem(product);
+                              handleAddOneItem(product, null);
                             }}
                             aria-label={`Tambah jumlah ${product.name}`}
                             className='w-7 h-7 rounded-lg bg-emerald-600 text-white font-extrabold text-sm shadow-sm hover:bg-emerald-700 transition flex items-center justify-center touch-manipulation'
@@ -438,11 +497,11 @@ export default function PublicCatalogClient({ store, products }: PublicCatalogCl
         onClearCart={handleClearCart}
       />
 
-      {/* 7. Modal Detail Produk */}
+      {/* 7. Modal Detail Produk & Pemilih Varian */}
       <ProductDetailModal
         product={selectedProduct}
         storeName={store.name}
-        quantityInCart={selectedProduct ? quantityMap.get(selectedProduct.id) || 0 : 0}
+        cartQuantitiesByKey={cartQuantitiesByKey}
         onClose={() => setSelectedProduct(null)}
         onAddOneItem={handleAddFromModal}
         onDecreaseQty={handleDecreaseQty}

@@ -1,21 +1,43 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PublicProduct } from '@/lib/public-catalog';
-import { formatRupiah } from '@/lib/cart-utils';
+import { PublicProduct, PublicProductVariant } from '@/lib/public-catalog';
+import { formatRupiah, getCartItemKey } from '@/lib/cart-utils';
 
 interface ProductDetailModalProps {
   product: PublicProduct | null;
   storeName: string;
-  quantityInCart: number;
+  cartQuantitiesByKey: Map<string, number>;
   onClose: () => void;
-  onAddOneItem: (product: PublicProduct) => void;
-  onDecreaseQty: (productId: string) => void;
+  onAddOneItem: (product: PublicProduct, variant?: PublicProductVariant | null) => void;
+  onDecreaseQty: (productId: string, variantId?: string | null) => void;
   onOpenCart?: () => void;
 }
 
-export default function ProductDetailModal({ product, storeName, quantityInCart, onClose, onAddOneItem, onDecreaseQty, onOpenCart }: ProductDetailModalProps) {
+export default function ProductDetailModal({ product, storeName, cartQuantitiesByKey, onClose, onAddOneItem, onDecreaseQty, onOpenCart }: ProductDetailModalProps) {
+  const activeVariants = useMemo(() => {
+    if (!product?.variants || product.variants.length === 0) return [];
+    return product.variants.filter((v) => v.is_active !== false);
+  }, [product]);
+
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+
+  // Otomatis pilih varian pertama yang masih tersedia saat modal produk dibuka
+  useEffect(() => {
+    if (!product) {
+      setSelectedVariantId(null);
+      return;
+    }
+
+    if (activeVariants.length > 0) {
+      const firstAvailable = activeVariants.find((v) => v.stock_quantity > 0) || activeVariants[0];
+      setSelectedVariantId(firstAvailable.id);
+    } else {
+      setSelectedVariantId(null);
+    }
+  }, [product, activeVariants]);
+
   // Tutup modal dengan tombol Escape & kunci scroll halaman belakang saat terbuka
   useEffect(() => {
     if (!product) return;
@@ -38,20 +60,30 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
 
   if (!product || typeof document === 'undefined') return null;
 
-  const isOutOfStock = !product.is_available;
+  const hasVariants = activeVariants.length > 0;
+  const selectedVariant = hasVariants ? activeVariants.find((v) => v.id === selectedVariantId) || activeVariants[0] : null;
 
-  // Tutup modal saat pengguna mengetuk area gelap di luar kotak modal
+  // Harga, berat, dan stok menyesuaikan varian yang dipilih
+  const displayedPrice = selectedVariant ? selectedVariant.price : product.price;
+  const displayedWeight = selectedVariant ? selectedVariant.weight_grams : product.weight_grams;
+  const displayedStock = selectedVariant ? selectedVariant.stock_quantity : product.stock_quantity;
+
+  const isOutOfStock = !product.is_available || (selectedVariant !== null && selectedVariant.stock_quantity === 0);
+
+  const currentItemKey = getCartItemKey(product.id, selectedVariant ? selectedVariant.id : null);
+  const quantityInCart = cartQuantitiesByKey.get(currentItemKey) || 0;
+
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget) {
       onClose();
     }
   };
 
-  // Tambah produk ke keranjang dan langsung tutup modal (CartDrawer terbuka oleh parent)
   const handleAddAndProceed = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    onAddOneItem(product);
+    if (isOutOfStock) return;
+    onAddOneItem(product, selectedVariant);
   };
 
   return createPortal(
@@ -67,7 +99,7 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
         onClick={(e) => e.stopPropagation()}
         className='w-full max-w-lg mx-auto bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border-t sm:border border-gray-200 max-h-[90dvh] flex flex-col overflow-hidden'
       >
-        {/* Header Modal: Nama Toko & Tombol Tutup (X) Ramah Sentuhan */}
+        {/* Header Modal */}
         <div className='px-4 py-3 border-b border-gray-100 flex items-center justify-between gap-3 bg-white shrink-0'>
           <div className='min-w-0 flex items-center gap-2'>
             <span className='w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0' />
@@ -86,10 +118,10 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
           </button>
         </div>
 
-        {/* Konten Scrollable: Gambar Besar, Nama, Harga, & Deskripsi Lengkap */}
+        {/* Konten Scrollable */}
         <div className='flex-1 overflow-y-auto overscroll-contain'>
           {/* Gambar Besar Produk */}
-          <div className='relative w-full aspect-square max-h-72 sm:max-h-96 bg-gray-100 overflow-hidden'>
+          <div className='relative w-full aspect-square max-h-72 sm:max-h-80 bg-gray-100 overflow-hidden'>
             {product.image_url ? (
               <img src={product.image_url} alt={product.name} className={`w-full h-full object-cover ${isOutOfStock ? 'opacity-55 grayscale' : ''}`} />
             ) : (
@@ -106,21 +138,67 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
               </div>
             )}
 
-            {/* Badge Status Ketersediaan */}
             <span className={`absolute top-3 left-3 px-2.5 py-1 rounded-full text-xs font-bold shadow-sm ${isOutOfStock ? 'bg-gray-900/85 text-white' : 'bg-emerald-600/95 text-white'}`}>
-              {isOutOfStock ? 'Stok Habis' : 'Tersedia'}
+              {isOutOfStock ? 'Stok Habis' : typeof displayedStock === 'number' && displayedStock > 0 ? `Tersedia • Stok ${displayedStock}` : 'Tersedia'}
             </span>
           </div>
 
-          {/* Informasi Utama Produk */}
-          <div className='p-4 sm:p-5 space-y-3'>
+          {/* Informasi Utama Produk & Pilihan Varian */}
+          <div className='p-4 sm:p-5 space-y-4'>
             <div>
               <h2 id='product-detail-title' className='text-lg sm:text-xl font-extrabold text-gray-900 leading-snug'>
                 {product.name}
               </h2>
 
-              <p className={`text-xl font-extrabold mt-1.5 ${isOutOfStock ? 'text-gray-400' : 'text-emerald-700'}`}>{formatRupiah(product.price)}</p>
+              <div className='mt-1.5 flex flex-wrap items-baseline gap-2'>
+                <p className={`text-xl font-extrabold ${isOutOfStock ? 'text-gray-400' : 'text-emerald-700'}`}>{formatRupiah(displayedPrice)}</p>
+                {displayedWeight && <span className='text-xs font-semibold text-gray-500'>• Berat {displayedWeight} gr</span>}
+              </div>
             </div>
+
+            {/* Pemilih Varian Produk */}
+            {hasVariants && (
+              <div className='pt-3 border-t border-gray-100 space-y-2'>
+                <div className='flex items-center justify-between'>
+                  <h3 className='text-xs font-bold uppercase tracking-wider text-gray-500'>Pilih Varian ({activeVariants.length})</h3>
+                  {selectedVariant && <span className='text-xs font-bold text-emerald-700'>{selectedVariant.name}</span>}
+                </div>
+
+                <div className='grid grid-cols-2 gap-2'>
+                  {activeVariants.map((variant) => {
+                    const isSelected = selectedVariant?.id === variant.id;
+                    const variantSoldOut = variant.stock_quantity === 0;
+                    const variantQtyInCart = cartQuantitiesByKey.get(getCartItemKey(product.id, variant.id)) || 0;
+
+                    return (
+                      <button
+                        key={variant.id}
+                        type='button'
+                        onClick={() => setSelectedVariantId(variant.id)}
+                        className={`relative flex flex-col items-start rounded-2xl border p-3 text-left transition touch-manipulation ${
+                          isSelected
+                            ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/30'
+                            : variantSoldOut
+                              ? 'border-gray-200 bg-gray-50 opacity-60'
+                              : 'border-gray-200 bg-white hover:border-emerald-300'
+                        }`}
+                      >
+                        <div className='flex w-full items-center justify-between gap-1'>
+                          <span className={`text-xs font-extrabold ${isSelected ? 'text-emerald-900' : 'text-gray-900'}`}>{variant.name}</span>
+                          {variantQtyInCart > 0 && <span className='rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white'>{variantQtyInCart}x</span>}
+                        </div>
+
+                        <span className='mt-1 text-xs font-extrabold text-emerald-700'>{formatRupiah(variant.price)}</span>
+
+                        <span className='mt-0.5 text-[10px] text-gray-500'>
+                          {variant.weight_grams}gr • {variantSoldOut ? 'Habis' : `Stok ${variant.stock_quantity}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className='pt-3 border-t border-gray-100'>
               <h3 className='text-xs font-bold uppercase tracking-wider text-gray-400 mb-1.5'>Deskripsi Produk</h3>
@@ -133,7 +211,7 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
           </div>
         </div>
 
-        {/* Footer Aksi: Tombol + Keranjang / Kontrol Kuantitas + Safe Area HP */}
+        {/* Footer Aksi: Tombol + Keranjang */}
         <div className='p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0'>
           {isOutOfStock ? (
             <button type='button' disabled aria-disabled='true' className='w-full py-3.5 px-4 bg-gray-100 border border-gray-200 text-gray-400 text-sm font-bold rounded-2xl cursor-not-allowed'>
@@ -148,7 +226,10 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
               <svg className='w-4 h-4' fill='none' stroke='currentColor' viewBox='0 0 24 24'>
                 <path strokeLinecap='round' strokeLinejoin='round' strokeWidth={2.5} d='M12 4v16m8-8H4' />
               </svg>
-              <span>Keranjang</span>
+              <span>
+                Keranjang
+                {selectedVariant ? ` (${selectedVariant.name})` : ''}
+              </span>
             </button>
           ) : (
             <div className='flex items-center gap-3'>
@@ -158,7 +239,7 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    onDecreaseQty(product.id);
+                    onDecreaseQty(product.id, selectedVariant ? selectedVariant.id : null);
                   }}
                   aria-label={`Kurangi jumlah ${product.name}`}
                   className='w-10 h-10 rounded-xl bg-white text-emerald-800 font-extrabold text-base shadow-sm hover:bg-emerald-100 transition flex items-center justify-center touch-manipulation'
@@ -166,7 +247,7 @@ export default function ProductDetailModal({ product, storeName, quantityInCart,
                   −
                 </button>
                 <div className='text-center'>
-                  <span className='block text-[10px] font-medium text-emerald-700'>Di Keranjang</span>
+                  <span className='block text-[10px] font-medium text-emerald-700'>{selectedVariant ? selectedVariant.name : 'Di Keranjang'}</span>
                   <span className='text-sm font-extrabold text-emerald-950'>{quantityInCart} barang</span>
                 </div>
                 <button
