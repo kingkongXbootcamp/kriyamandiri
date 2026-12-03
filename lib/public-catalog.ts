@@ -263,9 +263,6 @@ export async function getPublicCatalogBySlug(slug: string): Promise<{
   return { store, products };
 }
 
-/**
- * Mengambil seluruh produk publik dari toko aktif untuk beranda marketplace.
- */
 export async function getAllPublicProducts(limit: number = 60): Promise<PublicProductWithStore[]> {
   const supabase = createPublicCatalogClient();
   if (!supabase) return [];
@@ -317,9 +314,6 @@ export async function getAllPublicProducts(limit: number = 60): Promise<PublicPr
   return data.map(mapRowToProductWithStore).filter((item): item is PublicProductWithStore => item !== null);
 }
 
-/**
- * Mencari produk publik lintas toko berdasarkan kata kunci nama produk.
- */
 export async function searchAllProducts(query: string, limit: number = 60): Promise<PublicProductWithStore[]> {
   const cleanQuery = String(query || '')
     .trim()
