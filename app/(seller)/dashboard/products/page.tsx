@@ -1,23 +1,34 @@
-import React from "react";
-import { redirect } from "next/navigation";
-import { getAuthenticatedSellerStore, getSellerProducts } from "@/actions/product";
-import ProductListClient from "@/components/ProductListClient";
+import React from 'react';
+import { notFound, redirect } from 'next/navigation';
+import { getAuthenticatedSellerStore, getOwnedProductById } from '@/actions/product';
+import ProductForm from '@/components/ProductForm';
 
-export const metadata = {
-  title: "Daftar Produk | KRIYAMANDIRI",
-  description: "Kelola daftar produk dan ketersediaan stok toko Anda.",
-};
+export const dynamic = 'force-dynamic';
 
-export const dynamic = "force-dynamic";
+interface EditProductPageProps {
+  params: Promise<{
+    id: string;
+  }>;
+}
 
-export default async function ProductsPage() {
-  const { store } = await getAuthenticatedSellerStore();
+export default async function EditProductPage({ params }: EditProductPageProps) {
+  const { id } = await params;
 
-  if (!store) {
-    redirect("/dashboard/profile");
+  let userId = '';
+  try {
+    const { user, store } = await getAuthenticatedSellerStore();
+    if (!store) {
+      redirect('/dashboard');
+    }
+    userId = user.id;
+  } catch {
+    redirect(`/login?redirectTo=/dashboard/products/${id}/edit`);
   }
 
-  const products = await getSellerProducts();
+  const product = await getOwnedProductById(id);
+  if (!product) {
+    notFound();
+  }
 
-  return <ProductListClient initialProducts={products} />;
+  return <ProductForm userId={userId} initialData={product} />;
 }
