@@ -45,6 +45,19 @@ export interface SaveStoreActionResult {
 
 const STORE_SELECT_COLUMNS = 'id, user_id, name, slug, description, whatsapp_number, city, origin_postal_code, logo_url, bank_name, bank_account_number, bank_account_name, qris_url';
 
+function extractStoreAssetStoragePath(publicUrl: string | null | undefined, userId: string): string | null {
+  if (!publicUrl) return null;
+  const marker = '/storage/v1/object/public/store-assets/';
+  const idx = publicUrl.indexOf(marker);
+  if (idx === -1) return null;
+
+  const objectPath = decodeURIComponent(publicUrl.slice(idx + marker.length).split('?')[0]);
+  if (!objectPath.startsWith(`${userId}/`)) {
+    return null;
+  }
+  return objectPath;
+}
+
 function mapSupabaseStoreError(error: { code?: string; message?: string; details?: string; hint?: string }, fallbackMessage: string): string {
   switch (error.code) {
     case '42501':
@@ -197,11 +210,10 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
   if (!logoValidation.valid) {
     return {
       success: false,
-      error: 'URL logo toko tidak valid. Gunakan tautan gambar berawalan https://.',
+      error: 'Logo toko tidak valid. Silakan unggah ulang foto logo toko Anda.',
     };
   }
 
-  // Sanitasi dan validasi informasi pembayaran penjual (Bank & QRIS)
   const cleanBankName = input.bank_name ? stripControlChars(input.bank_name).trim().slice(0, 60) : null;
 
   const cleanBankAccountNumber = input.bank_account_number
@@ -217,7 +229,7 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
   if (!qrisValidation.valid) {
     return {
       success: false,
-      error: 'URL gambar QRIS tidak valid. Gunakan tautan gambar berawalan https://.',
+      error: 'Gambar QRIS tidak valid. Silakan unggah ulang foto QRIS toko Anda.',
     };
   }
 
@@ -249,7 +261,7 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
   };
 
   if (existingStoreId) {
-    const { data: currentStore, error: fetchError } = await supabase.from('stores').select('id, user_id, slug').eq('id', existingStoreId).maybeSingle();
+    const { data: currentStore, error: fetchError } = await supabase.from('stores').select('id, user_id, slug, logo_url, qris_url').eq('id', existingStoreId).maybeSingle();
 
     if (fetchError) {
       return {
@@ -277,6 +289,21 @@ export async function saveStoreProfile(input: StoreInput, existingStoreId?: stri
         success: false,
         error: mapSupabaseStoreError(error, 'Gagal memperbarui profil toko.'),
       };
+    }
+
+    // Hapus file logo/QRIS lama di bucket store-assets jika diganti atau dihapus
+    const staleAssetPaths: string[] = [];
+    if (currentStore.logo_url && currentStore.logo_url !== logoValidation.sanitizedUrl) {
+      const oldLogoPath = extractStoreAssetStoragePath(currentStore.logo_url, user.id);
+      if (oldLogoPath) staleAssetPaths.push(oldLogoPath);
+    }
+    if (currentStore.qris_url && currentStore.qris_url !== qrisValidation.sanitizedUrl) {
+      const oldQrisPath = extractStoreAssetStoragePath(currentStore.qris_url, user.id);
+      if (oldQrisPath) staleAssetPaths.push(oldQrisPath);
+    }
+
+    if (staleAssetPaths.length > 0) {
+      await supabase.storage.from('store-assets').remove(staleAssetPaths);
     }
 
     revalidatePath('/');
@@ -380,7 +407,7 @@ export async function deleteStore(storeId: string): Promise<{ success: boolean }
     throw new Error('Sesi login berakhir. Silakan login kembali.');
   }
 
-  const { data: ownedStore, error: fetchError } = await supabase.from('stores').select('id, user_id, slug').eq('id', cleanStoreId).eq('user_id', user.id).maybeSingle();
+  const { data: ownedStore, error: fetchError } = await supabase.from('stores').select('id, user_id, slug, logo_url, qris_url').eq('id', cleanStoreId).eq('user_id', user.id).maybeSingle();
 
   if (fetchError || !ownedStore) {
     throw new Error('Toko tidak ditemukan atau Anda tidak memiliki hak akses untuk menghapusnya.');
@@ -394,12 +421,20 @@ export async function deleteStore(storeId: string): Promise<{ success: boolean }
     throw new Error('Gagal menghapus toko. Silakan coba lagi.');
   }
 
+  // Hapus gambar produk di bucket product-images
   if (storeProducts && storeProducts.length > 0) {
-    const pathsToRemove = storeProducts.map((item) => extractOwnedStoragePath(item.image_url, user.id)).filter((path): path is string => Boolean(path));
+    const productPathsToRemove = storeProducts.map((item) => extractOwnedStoragePath(item.image_url, user.id)).filter((path): path is string => Boolean(path));
 
-    if (pathsToRemove.length > 0) {
-      await supabase.storage.from('product-images').remove(pathsToRemove);
+    if (productPathsToRemove.length > 0) {
+      await supabase.storage.from('product-images').remove(productPathsToRemove);
     }
+  }
+
+  // Hapus logo & QRIS toko di bucket store-assets
+  const storeAssetPaths = [ownedStore.logo_url, ownedStore.qris_url].map((url) => extractStoreAssetStoragePath(url, user.id)).filter((path): path is string => Boolean(path));
+
+  if (storeAssetPaths.length > 0) {
+    await supabase.storage.from('store-assets').remove(storeAssetPaths);
   }
 
   revalidatePath('/');

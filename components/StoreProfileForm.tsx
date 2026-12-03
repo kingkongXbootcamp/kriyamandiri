@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { generateSlug, isValidSlug, RESERVED_SLUGS, sanitizeAndValidateWhatsApp, validateStoreLogoUrl } from '@/lib/validators';
 import { saveStoreProfile } from '@/actions/store';
+import StoreAssetUploader from '@/components/StoreAssetUploader';
 
 interface StoreData {
   id?: string;
@@ -101,13 +102,13 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
 
     const logoCheck = validateStoreLogoUrl(formData.logo_url);
     if (!logoCheck.valid) {
-      setErrorMessage('URL logo toko tidak valid. Gunakan tautan gambar berawalan https://.');
+      setErrorMessage('Logo toko tidak valid. Silakan unggah ulang gambar logo toko Anda.');
       return;
     }
 
     const qrisCheck = validateStoreLogoUrl(formData.qris_url);
     if (!qrisCheck.valid) {
-      setErrorMessage('URL gambar QRIS tidak valid. Gunakan tautan gambar berawalan https://.');
+      setErrorMessage('Gambar QRIS tidak valid. Silakan unggah ulang gambar QRIS Anda.');
       return;
     }
 
@@ -187,6 +188,14 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
       )}
 
       <form onSubmit={handleSubmit} className='space-y-4'>
+        {/* Upload Logo Toko (Galeri / Kamera HP) */}
+        <StoreAssetUploader
+          type='logo'
+          currentUrl={formData.logo_url}
+          onUploadSuccess={(url) => setFormData((prev) => ({ ...prev, logo_url: url }))}
+          onRemove={() => setFormData((prev) => ({ ...prev, logo_url: '' }))}
+        />
+
         {/* Nama Toko */}
         <div>
           <label className='block text-sm font-medium text-gray-700 mb-1'>Nama Toko *</label>
@@ -289,24 +298,12 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
           />
         </div>
 
-        {/* Logo Toko (URL) */}
-        <div>
-          <label className='block text-sm font-medium text-gray-700 mb-1'>URL Logo Toko (Opsional)</label>
-          <input
-            type='url'
-            value={formData.logo_url}
-            onChange={(e) => setFormData({ ...formData, logo_url: e.target.value })}
-            placeholder='https://domain.com/logo.jpg'
-            className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm'
-          />
-        </div>
-
-        {/* Bagian Informasi Pembayaran Penjual (Bank & QRIS) */}
+        {/* Bagian Informasi Pembayaran Penjual (Bank & Upload QRIS) */}
         <div className='pt-4 border-t border-gray-200 space-y-4'>
           <div>
             <h2 className='text-sm font-bold text-gray-900'>Informasi Pembayaran Penjual (Opsional)</h2>
             <p className='text-xs text-gray-500 mt-0.5'>
-              Nomor rekening dan tautan QRIS ini akan otomatis dicantumkan di pesan WhatsApp pesanan pembeli agar pembayaran langsung masuk ke rekening Anda.
+              Nomor rekening dan gambar QRIS ini akan otomatis dicantumkan di pesan WhatsApp pesanan pembeli agar pembayaran langsung masuk ke rekening Anda.
             </p>
           </div>
 
@@ -363,20 +360,13 @@ export default function StoreProfileForm({ initialData }: { initialData?: StoreD
             />
           </div>
 
-          <div>
-            <label htmlFor='store-qris-url' className='block text-sm font-medium text-gray-700 mb-1'>
-              URL Gambar QRIS (Opsional)
-            </label>
-            <input
-              id='store-qris-url'
-              type='url'
-              value={formData.qris_url || ''}
-              onChange={(e) => setFormData({ ...formData, qris_url: e.target.value })}
-              placeholder='https://domain.com/qris-toko.jpg'
-              className='w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm'
-            />
-            <p className='text-xs text-gray-400 mt-1'>Masukkan tautan gambar QRIS toko Anda berawalan https://.</p>
-          </div>
+          {/* Upload Gambar QRIS Toko (Galeri / Kamera HP) */}
+          <StoreAssetUploader
+            type='qris'
+            currentUrl={formData.qris_url}
+            onUploadSuccess={(url) => setFormData((prev) => ({ ...prev, qris_url: url }))}
+            onRemove={() => setFormData((prev) => ({ ...prev, qris_url: '' }))}
+          />
         </div>
 
         {/* Tombol Simpan */}
