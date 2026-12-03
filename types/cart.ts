@@ -26,6 +26,7 @@ export interface VerifiedCartItem {
   weightGrams: number;
   quantity: number;
   subtotal: number;
+  image_url?: string | null;
 }
 
 export interface CartSummary {
@@ -33,4 +34,20 @@ export interface CartSummary {
   totalItems: number;
   subtotalAmount: number;
   totalAmount: number;
+}
+
+export interface ServerCartVerificationResult {
+  isValid: boolean;
+  error?: string;
+  storeId?: string;
+  storeName?: string;
+  storeSlug?: string;
+  storeWhatsappNumber?: string;
+  storeOriginPostalCode?: string;
+  items: VerifiedCartItem[];
+  totalQuantity: number;
+  totalWeightGrams: number;
+  subtotalAmount: number;
+  removedItemNames?: string[];
+  priceAdjusted?: boolean;
 }

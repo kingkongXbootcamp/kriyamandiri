@@ -269,7 +269,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     e.preventDefault();
     setSubmitError(null);
 
-    // 1. Validasi formulir pengiriman termasuk kode pos 5 digit
     const validation = validateBuyerShippingForm({
       ...formData,
       postalCode: buyerPostalCode,
@@ -294,12 +293,13 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
     setSubmitting(true);
 
     try {
-      // 2. Simpan pesanan ke database via Server Action createOrder
       const result = await createOrder({
         storeSlug: store.slug,
         buyer: validation.sanitizedData,
         items: cartSummary.items.map((item) => ({
           productId: item.productId,
+          variant_id: item.variant_id || null,
+          variant_name: item.variant_name || null,
           quantity: item.quantity,
         })),
         selectedRate,
@@ -314,23 +314,29 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
         return;
       }
 
-      // 3. Simpan atau hapus data pembeli di localStorage sesuai persetujuan
       saveBuyerProfileWithConsent(validation.sanitizedData, rememberBuyerData);
       setHasStoredProfile(rememberBuyerData);
 
-      // 4. Simpan draf riwayat terakhir & kosongkan keranjang sesi agar tidak terpesan ganda
       const draft: VerifiedCheckoutDraft = {
         storeId: store.id,
         storeName: store.name,
         storeSlug: store.slug,
         buyer: validation.sanitizedData,
-        items: cartSummary.items.map((item) => ({
-          productId: item.productId,
-          name: item.name,
-          unitPrice: item.price,
-          quantity: item.quantity,
-          subtotal: item.subtotal,
-        })),
+        items: cartSummary.items.map((item) => {
+          const unitWeight = typeof item.weight_grams === 'number' && item.weight_grams > 0 ? item.weight_grams : 250;
+          const lineSubtotal = item.subtotal ?? item.price * item.quantity;
+
+          return {
+            productId: item.productId,
+            variant_id: item.variant_id || null,
+            variant_name: item.variant_name || null,
+            name: item.name,
+            unitPrice: item.price,
+            weightGrams: unitWeight,
+            quantity: item.quantity,
+            subtotal: lineSubtotal,
+          };
+        }),
         totalQuantity: cartSummary.totalItems,
         totalWeightGrams,
         subtotalAmount: result.subtotalAmount ?? cartSummary.subtotalAmount,
@@ -354,7 +360,6 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
         totalAmount: result.totalAmount ?? finalTotalAmount,
       });
 
-      // 5. Buka link wa.me setelah pesanan tersimpan di database
       window.open(result.whatsappUrl, '_blank', 'noopener,noreferrer');
     } catch {
       setSubmitError('Terjadi gangguan koneksi saat menyimpan pesanan. Silakan coba lagi.');
@@ -697,7 +702,7 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
                   {store.city}
                   {store.origin_postal_code ? ` (${store.origin_postal_code})` : ''}
                 </strong>{' '}
-                • Estimasi berat <strong>{totalWeightGrams} gr</strong>
+                - Estimasi berat <strong>{totalWeightGrams} gr</strong>
               </p>
             </div>
 
@@ -741,28 +746,36 @@ export default function CheckoutClient({ store, products }: CheckoutClientProps)
           </div>
 
           <ul className='divide-y divide-gray-100'>
-            {cartSummary.items.map((item) => (
-              <li key={item.productId} className='py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3'>
-                <div className='flex items-start gap-2.5 min-w-0 flex-1'>
-                  <div className='w-11 h-11 rounded-lg bg-gray-100 border border-gray-200 overflow-hidden shrink-0'>
-                    {item.image_url ? (
-                      <img src={item.image_url} alt={item.name} className='w-full h-full object-cover' />
-                    ) : (
-                      <div className='w-full h-full flex items-center justify-center text-[9px] text-gray-400 text-center px-0.5'>Produk</div>
-                    )}
+            {cartSummary.items.map((item) => {
+              const itemKey = `${item.productId}-${item.variant_id || 'default'}`;
+              const lineSubtotal = item.subtotal ?? item.price * item.quantity;
+
+              return (
+                <li key={itemKey} className='py-2.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3'>
+                  <div className='flex items-start gap-2.5 min-w-0 flex-1'>
+                    <div className='w-11 h-11 rounded-lg bg-gray-100 border border-gray-200 overflow-hidden shrink-0'>
+                      {item.image_url ? (
+                        <img src={item.image_url} alt={item.name} className='w-full h-full object-cover' />
+                      ) : (
+                        <div className='w-full h-full flex items-center justify-center text-[9px] text-gray-400 text-center px-0.5'>Produk</div>
+                      )}
+                    </div>
+
+                    <div className='min-w-0 flex-1'>
+                      <p className='text-xs font-bold text-gray-900 line-clamp-2 leading-snug'>{item.name}</p>
+                      {item.variant_name && (
+                        <span className='mt-0.5 inline-block rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800'>Varian: {item.variant_name}</span>
+                      )}
+                      <p className='text-[11px] text-gray-500 mt-0.5'>
+                        {item.quantity} × {formatRupiah(item.price)}
+                      </p>
+                    </div>
                   </div>
 
-                  <div className='min-w-0 flex-1'>
-                    <p className='text-xs font-bold text-gray-900 line-clamp-2 leading-snug'>{item.name}</p>
-                    <p className='text-[11px] text-gray-500 mt-0.5'>
-                      {item.quantity} × {formatRupiah(item.price)}
-                    </p>
-                  </div>
-                </div>
-
-                <span className='text-xs font-extrabold text-gray-900 shrink-0'>{formatRupiah(item.subtotal)}</span>
-              </li>
-            ))}
+                  <span className='text-xs font-extrabold text-gray-900 shrink-0'>{formatRupiah(lineSubtotal)}</span>
+                </li>
+              );
+            })}
           </ul>
 
           <div className='pt-3 border-t border-gray-200 space-y-2 text-xs'>
